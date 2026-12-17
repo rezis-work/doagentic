@@ -199,6 +199,21 @@ export const translations = {
     voice_mic_error: 'Allow microphone access to speak to your agent.',
     voice_nudge_title: 'Steer this card by voice',
 
+    // AI Voice Login & Voiceprint
+    voice_login_cta: 'Speak to AI to unlock (EN / ქარ)',
+    voice_login_listening: 'Listening… tap to verify voice & code',
+    voice_login_verifying: 'AI checking your voice & code…',
+    voice_login_heard: 'AI heard:',
+    voice_login_mismatch_badge: 'Voice mismatch',
+    voice_login_hint: 'AI verifies both your spoken secret code and your unique voiceprint.',
+    voiceprint_section: 'Voiceprint Biometrics',
+    voiceprint_enrolled: 'Voice enrolled',
+    voiceprint_not_set: 'Auto-enrolls on first voice login',
+    voiceprint_record_btn: 'Record voice sample',
+    voiceprint_recording: 'Recording… tap to save',
+    voiceprint_saving: 'Saving voiceprint…',
+    voiceprint_reset: 'Reset',
+
     // Agentic Calendar & Push Alerts
     calendar: 'Calendar',
     calendar_title: 'Agentic Calendar',
@@ -435,6 +450,21 @@ export const translations = {
     voice_auto_delegate: 'ავტო-გაგზავნა',
     voice_mic_error: 'დაუშვი მიკროფონი, რომ აგენტმა მოგისმინოს.',
     voice_nudge_title: 'დააზუსტე ბარათი ხმით',
+
+    // AI Voice Login & Voiceprint
+    voice_login_cta: 'უთხარი AI-ს ხმით შესასვლელად (ქარ / EN)',
+    voice_login_listening: 'გისმენ… შეეხე ხმის და კოდის შესამოწმებლად',
+    voice_login_verifying: 'AI ამოწმებს შენს ხმას და კოდს…',
+    voice_login_heard: 'AI-მ გაიგო:',
+    voice_login_mismatch_badge: 'ხმა არ დაემთხვა',
+    voice_login_hint: 'AI ერთდროულად ამოწმებს შენს ნათქვამ კოდსაც და შენი ხმის ანაბეჭდსაც.',
+    voiceprint_section: 'ხმის ანაბეჭდი (ბიომეტრია)',
+    voiceprint_enrolled: 'ხმა დამახსოვრებულია',
+    voiceprint_not_set: 'ავტომატურად ჩაიწერება პირველ ხმოვან შესვლაზე',
+    voiceprint_record_btn: 'ხმის ნიმუშის ჩაწერა',
+    voiceprint_recording: 'იწერება… შეეხე შესანახად',
+    voiceprint_saving: 'ინახება…',
+    voiceprint_reset: 'წაშლა',
 
     // Agentic Calendar & Push Alerts
     calendar: 'კალენდარი',

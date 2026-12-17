@@ -1,5 +1,18 @@
-import { useState } from 'react'
-import { Check, Copy, KeyRound, LogOut, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react'
+import { useRef, useState } from 'react'
+import {
+  AudioLines,
+  Check,
+  Copy,
+  KeyRound,
+  Loader2,
+  LogOut,
+  Mic,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Trash2,
+} from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import { api, type UserProfile } from '../api/client'
 import { useI18n } from '../i18n/LanguageContext'
@@ -7,6 +20,14 @@ import { useI18n } from '../i18n/LanguageContext'
 interface AgentIdentityMenuProps {
   user: UserProfile
   onLock: () => void
+}
+
+function pickSupportedMimeType(): string {
+  if (typeof MediaRecorder === 'undefined') return ''
+  for (const type of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']) {
+    if (MediaRecorder.isTypeSupported(type)) return type
+  }
+  return ''
 }
 
 export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
@@ -17,6 +38,14 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
   const [savedCode, setSavedCode] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+
+  const [voiceEnrolled, setVoiceEnrolled] = useState(Boolean(user.voice_enrolled))
+  const [voiceSamples, setVoiceSamples] = useState(user.voice_samples || 0)
+  const [vpState, setVpState] = useState<'idle' | 'recording' | 'saving'>('idle')
+  const [vpReply, setVpReply] = useState<string | null>(null)
+  const mediaRef = useRef<MediaRecorder | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const chunksRef = useRef<Blob[]>([])
 
   const updateCode = async (useCustom: boolean) => {
     setUpdating(true)
@@ -43,6 +72,67 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
     }
   }
 
+  const toggleEnrollVoice = async () => {
+    if (vpState === 'recording') {
+      mediaRef.current?.stop()
+      return
+    }
+    if (vpState !== 'idle') return
+    setErrorMsg(null)
+    setVpReply(null)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      streamRef.current = stream
+      chunksRef.current = []
+      const mimeType = pickSupportedMimeType()
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+      mediaRef.current = recorder
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data)
+      }
+      recorder.onstop = async () => {
+        const type = recorder.mimeType || mimeType || 'audio/webm'
+        const blob = new Blob(chunksRef.current, { type })
+        streamRef.current?.getTracks().forEach((tr) => tr.stop())
+        streamRef.current = null
+        if (blob.size < 400) {
+          setVpState('idle')
+          return
+        }
+        setVpState('saving')
+        try {
+          const res = await api.enrollVoiceprint(blob)
+          setVoiceEnrolled(res.voice_enrolled)
+          setVoiceSamples(res.voice_samples)
+          setVpReply(res.agent_reply)
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : t('voice_mic_error'))
+        } finally {
+          setVpState('idle')
+        }
+      }
+      recorder.start()
+      setVpState('recording')
+    } catch {
+      setErrorMsg(t('voice_mic_error'))
+      setVpState('idle')
+    }
+  }
+
+  const clearVoiceprint = async () => {
+    setErrorMsg(null)
+    setVpReply(null)
+    try {
+      const res = await api.clearVoiceprint()
+      setVoiceEnrolled(res.voice_enrolled)
+      setVoiceSamples(res.voice_samples)
+      setVpReply(res.agent_reply)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to reset voiceprint')
+    }
+  }
+
   return (
     <div className="relative">
       <button
@@ -64,12 +154,15 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
       <AnimatePresence>
         {open && (
           <>
-            <div className="fixed inset-0 z-40 bg-black/40 sm:bg-transparent" onClick={() => setOpen(false)} />
+            <div
+              className="fixed inset-0 z-40 bg-black/40 sm:bg-transparent"
+              onClick={() => setOpen(false)}
+            />
             <motion.div
               initial={{ opacity: 0, y: 6, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 4, scale: 0.97 }}
-              className="fixed top-[max(4.25rem,calc(env(safe-area-inset-top)+3.75rem))] right-3.5 left-3.5 z-50 rounded-2xl border border-white/10 bg-[#141720] p-4 shadow-2xl sm:absolute sm:top-auto sm:right-0 sm:left-auto sm:mt-2 sm:w-80"
+              className="fixed top-[max(4.25rem,calc(env(safe-area-inset-top)+3.75rem))] right-3.5 left-3.5 z-50 max-h-[80dvh] overflow-y-auto rounded-2xl border border-white/10 bg-[#141720] p-4 shadow-2xl sm:absolute sm:top-auto sm:right-0 sm:left-auto sm:mt-2 sm:w-80"
             >
               <div className="flex items-center justify-between">
                 <p className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
@@ -90,6 +183,7 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
                 {t('isolated_memory')}
               </p>
 
+              {/* Secret Agent Code Update */}
               <div className="mt-3.5 rounded-xl border border-white/[0.08] bg-[#0D0F15] p-3">
                 <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
                   <KeyRound className="h-3 w-3 text-amber-300" />
@@ -127,8 +221,6 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
                   <span>{t('mint_random_pq')}</span>
                 </button>
 
-                {errorMsg && <p className="mt-2 text-[11px] text-rose-300">{errorMsg}</p>}
-
                 {savedCode && (
                   <div className="mt-2.5 rounded-lg border border-emerald-400/25 bg-emerald-400/[0.06] p-2.5">
                     <p className="font-mono text-[9px] uppercase text-emerald-300">
@@ -153,6 +245,68 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
                   </div>
                 )}
               </div>
+
+              {/* Voiceprint Biometrics Section */}
+              <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#0D0F15] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                    <AudioLines className="h-3 w-3 text-emerald-300" />
+                    {t('voiceprint_section')}
+                  </p>
+                  {voiceEnrolled && (
+                    <span className="rounded-full bg-emerald-400/12 px-2 py-0.5 font-mono text-[9px] text-emerald-300">
+                      {t('voiceprint_enrolled')} · {voiceSamples}/5
+                    </span>
+                  )}
+                </div>
+
+                {!voiceEnrolled && (
+                  <p className="mt-1 text-[11px] text-zinc-500">{t('voiceprint_not_set')}</p>
+                )}
+
+                <div className="mt-2 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={vpState === 'saving'}
+                    onClick={() => void toggleEnrollVoice()}
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                      vpState === 'recording'
+                        ? 'border-emerald-400/60 bg-emerald-400/18 text-emerald-100'
+                        : 'border-white/[0.08] bg-white/[0.03] text-zinc-200 hover:border-emerald-400/35 hover:text-emerald-200'
+                    }`}
+                  >
+                    {vpState === 'saving' ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : vpState === 'recording' ? (
+                      <Square className="h-2.5 w-2.5 fill-current text-emerald-300" />
+                    ) : (
+                      <Mic className="h-3 w-3 text-emerald-300" />
+                    )}
+                    <span>
+                      {vpState === 'saving'
+                        ? t('voiceprint_saving')
+                        : vpState === 'recording'
+                          ? t('voiceprint_recording')
+                          : t('voiceprint_record_btn')}
+                    </span>
+                  </button>
+
+                  {voiceEnrolled && (
+                    <button
+                      type="button"
+                      onClick={() => void clearVoiceprint()}
+                      title={t('voiceprint_reset')}
+                      className="rounded-lg border border-white/[0.08] p-1.5 text-zinc-400 transition hover:border-rose-400/30 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {vpReply && <p className="mt-2 break-words text-[11px] text-emerald-200">{vpReply}</p>}
+              </div>
+
+              {errorMsg && <p className="mt-2 break-words text-[11px] text-rose-300">{errorMsg}</p>}
 
               <div className="mt-3 border-t border-white/[0.07] pt-2.5">
                 <button

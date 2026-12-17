@@ -14,6 +14,7 @@ from openai import AsyncOpenAI
 from sse_starlette.sse import EventSourceResponse
 
 from app.agent.graph import build_agent_graph, resolve_lang, synthesize_mission_dossier
+from app.auth.rate_limit_cache import guard_cache, sha3_key
 from app.auth.security import (
     PQ_SUITE_LABEL,
     code_lookup_digest,
@@ -30,6 +31,11 @@ from app.auth.security import (
     verify_agent_code,
     verify_session_pq,
 )
+from app.auth.voiceprint import (
+    VOICE_MATCH_THRESHOLD,
+    compare_voiceprints,
+    extract_voiceprint,
+)
 from app.billing.bog import bog_client
 from app.billing.plans import TOKEN_PACKS, is_billing_intent, pack_to_dict
 from app.calendar.agent import maybe_auto_schedule_from_goal, run_calendar_agent_command
@@ -38,6 +44,11 @@ from app.config import get_settings
 from app.db.postgres import db
 from app.events.bus import event_bus
 from app.push.webpush import push_service
+from app.voice.transcribe import (
+    ai_decide_voice_login,
+    extract_spoken_code_candidates,
+    transcribe_audio_bilingual,
+)
 from app.schemas.models import (
     ActionButton,
     AgenticCheckoutRequest,
@@ -77,6 +88,8 @@ from app.schemas.models import (
     UpdateCalendarPrefsRequest,
     UserDecisionRequest,
     UserProfile,
+    VoiceEnrollResponse,
+    VoiceHandshakeResponse,
 )
 from app.storage.tigris import StorageService
 
@@ -153,11 +166,15 @@ async def get_current_user(request: Request) -> UserProfile:
         if not ok:
             raise HTTPException(status_code=401, detail="Post-quantum session signature invalid.")
 
+    vp = row.get("voiceprint_json") or {}
+    vp_samples = vp.get("samples", []) if isinstance(vp, dict) else []
     return UserProfile(
         id=row["id"],
         display_name=row["display_name"],
         agent_name=row["agent_name"],
         crypto_suite=PQ_SUITE_LABEL,
+        voice_enrolled=len(vp_samples) > 0,
+        voice_samples=len(vp_samples),
         created_at=row["created_at"],
     )
 
@@ -225,6 +242,7 @@ async def lifespan(_app: FastAPI):
     global agent_graph, pq_public_key, pq_secret_key
     await db.open()
     await event_bus.start()
+    await guard_cache.start()
     assert db.pool is not None
     pq_public_key, pq_secret_key = await db.get_or_create_pq_keypair(
         "primary_ml_dsa_65",
@@ -262,6 +280,7 @@ async def lifespan(_app: FastAPI):
     scheduler_task.cancel()
     for task in list(_running_tasks):
         task.cancel()
+    await guard_cache.stop()
     await event_bus.stop()
     await db.close()
 
@@ -306,15 +325,21 @@ async def auth_handshake(payload: HandshakeRequest, request: Request) -> Handsha
     lang = _req_lang(request, payload.lang, payload.message)
     is_ka = lang == "ka"
     ip = _client_ip(request)
-    rl = await event_bus.allow_rate_limit(f"hs:{ip}", max_requests=15, window_seconds=60)
-    if rl is False or (rl is None and not handshake_limiter.allow(ip)):
+    allowed, retry_after = await guard_cache.check_text_auth(ip)
+    if not allowed:
         raise HTTPException(
             status_code=429,
-            detail="ძალიან ბევრი მცდელობაა — სცადე 1 წუთში." if is_ka else "Slow down — too many code attempts. Wait a minute.",
+            detail=(
+                f"ძალიან ბევრი მცდელობაა — სცადე {retry_after} წამში."
+                if is_ka
+                else f"Slow down — too many code attempts. Try again in {retry_after}s."
+            ),
+            headers={"Retry-After": str(retry_after)},
         )
 
     normalized = normalize_agent_code(payload.message)
     if len(normalized) < 4:
+        await guard_cache.record_auth_failure(ip)
         return HandshakeResponse(
             status="unknown_code",
             agent_reply=(
@@ -335,12 +360,17 @@ async def auth_handshake(payload: HandshakeRequest, request: Request) -> Handsha
         if not is_pq_hash(record["code_hash"]) or record["code_lookup"] != lookup:
             await db.update_user_code(record["id"], lookup, hash_agent_code(normalized))
 
+        await guard_cache.record_auth_success(ip)
         raw_token = await _issue_pq_session(record["id"])
+        vp = record.get("voiceprint_json") or {}
+        vp_samples = vp.get("samples", []) if isinstance(vp, dict) else []
         user = UserProfile(
             id=record["id"],
             display_name=record["display_name"],
             agent_name=record["agent_name"],
             crypto_suite=PQ_SUITE_LABEL,
+            voice_enrolled=len(vp_samples) > 0,
+            voice_samples=len(vp_samples),
             created_at=record["created_at"],
         )
         return HandshakeResponse(
@@ -354,6 +384,7 @@ async def auth_handshake(payload: HandshakeRequest, request: Request) -> Handsha
             user=user,
         )
 
+    await guard_cache.record_auth_failure(ip)
     return HandshakeResponse(
         status="unknown_code",
         agent_reply=(
@@ -363,6 +394,297 @@ async def auth_handshake(payload: HandshakeRequest, request: Request) -> Handsha
         ),
         extracted_code=normalized,
         suggested_code=generate_agent_code(),
+    )
+
+
+async def _find_user_by_candidate_codes(candidates: list[str]) -> tuple[dict[str, Any] | None, str | None]:
+    seen: set[str] = set()
+    for raw in candidates:
+        norm = normalize_agent_code(raw)
+        if len(norm) < 4 or norm in seen:
+            continue
+        seen.add(norm)
+        lookup = code_lookup_digest(norm)
+        record = await db.get_user_record_by_code_lookup(lookup)
+        if not record:
+            record = await db.get_user_record_by_code_lookup(legacy_code_lookup_digest(norm))
+        if record and verify_agent_code(norm, record["code_hash"]):
+            if not is_pq_hash(record["code_hash"]) or record["code_lookup"] != lookup:
+                await db.update_user_code(record["id"], lookup, hash_agent_code(norm))
+            return record, norm
+    return None, None
+
+
+@app.post("/api/auth/voice-handshake", response_model=VoiceHandshakeResponse)
+async def auth_voice_handshake(
+    request: Request,
+    audio: UploadFile = File(...),
+    lang: str | None = Form(default=None),
+) -> VoiceHandshakeResponse:
+    """
+    AI Voice Login Gatekeeper:
+    1. Distributed Redis anti-hammer rate limit + progressive failure lockout.
+    2. Multi-layer Redis cache (audio SHA3-256 -> transcription + voiceprint; transcript -> AI extraction).
+    3. Bilingual Georgian + English `gpt-4o-transcribe` speech understanding.
+    4. Real 35-dim acoustic speaker voiceprint extraction & cosine verification (enroll on 1st valid voice login).
+    5. Cryptographic PQ code verification + AI gatekeeper decision.
+    """
+    hint_lang = _req_lang(request, lang)
+    is_ka = hint_lang == "ka"
+    ip = _client_ip(request)
+
+    allowed, retry_after = await guard_cache.check_voice_auth(ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"ძალიან ბევრი ხმოვანი მცდელობაა — სცადე {retry_after} წამში."
+                if is_ka
+                else f"Too many voice login attempts — try again in {retry_after}s."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    data = await audio.read()
+    if not data or len(data) < 400:
+        raise HTTPException(
+            status_code=400,
+            detail="ხმა ვერ ჩაიწერა — სცადე თავიდან." if is_ka else "No voice audio captured — try speaking again.",
+        )
+    if len(data) > 4 * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail="ხმოვანი ჩანაწერი ძალიან დიდია (მაქს. 4MB)." if is_ka else "Voice clip too large (4MB max).",
+        )
+
+    # Layer 1 Cache: identical audio clip -> skip OpenAI transcription & DSP completely
+    audio_cache_key = f"vauth:aud:{hint_lang}:{sha3_key(data)}"
+    cached_audio = await guard_cache.cache_get(audio_cache_key)
+    cache_hit = False
+
+    if cached_audio is not None:
+        cache_hit = True
+        transcript = str(cached_audio.get("transcript") or "")
+        detected_lang = "ka" if cached_audio.get("detected_lang") == "ka" else "en"
+        probe_vector = cached_audio.get("voiceprint")
+        voiced_sec = float(cached_audio.get("voiced_sec") or 0.0)
+    else:
+        try:
+            tx_task = transcribe_audio_bilingual(
+                data,
+                audio.content_type or "audio/webm",
+                hint_lang=hint_lang,
+                context="auth",
+            )
+            vp_task = asyncio.to_thread(extract_voiceprint, data)
+            (transcript, detected_lang), vp_res = await asyncio.gather(tx_task, vp_task)
+            probe_vector = vp_res.vector
+            voiced_sec = vp_res.voiced_sec
+        except Exception as exc:
+            logger.exception("Voice handshake processing failed")
+            raise HTTPException(
+                status_code=502,
+                detail="ხმის დამუშავება ვერ მოხერხდა — სცადე თავიდან." if is_ka else f"Voice processing failed: {str(exc)[:120]}",
+            )
+        await guard_cache.cache_set(
+            audio_cache_key,
+            {
+                "transcript": transcript,
+                "detected_lang": detected_lang,
+                "voiceprint": probe_vector,
+                "voiced_sec": voiced_sec,
+            },
+            ttl_sec=600,
+        )
+
+    resp_lang: str = "ka" if (detected_lang == "ka" or is_ka) else "en"
+
+    if not transcript or len(transcript.strip()) < 2:
+        await guard_cache.record_auth_failure(ip)
+        return VoiceHandshakeResponse(
+            status="unclear_audio",
+            agent_reply=(
+                "ხმა მკაფიოდ ვერ გავიგე — გთხოვ ცოტა უფრო გარკვევით თქვა შენი კოდი."
+                if resp_lang == "ka"
+                else "I couldn't hear a clear code — please speak your secret code a little closer to the mic."
+            ),
+            transcript=transcript,
+            detected_language="ka" if resp_lang == "ka" else "en",
+            voice_match_status="unavailable",
+            cached=cache_hit,
+        )
+
+    # Layer 2 Cache: AI spoken-code extraction keyed by transcript hash
+    ext_cache_key = f"vauth:ext:{sha3_key(transcript.lower())}"
+    cached_ext = await guard_cache.cache_get(ext_cache_key)
+    if cached_ext is not None:
+        candidate_codes: list[str] = list(cached_ext.get("candidate_codes") or [])
+    else:
+        extraction = await extract_spoken_code_candidates(transcript, resp_lang)
+        candidate_codes = list(extraction.candidate_codes[:4])
+        await guard_cache.cache_set(
+            ext_cache_key,
+            {"candidate_codes": candidate_codes, "intent": extraction.intent},
+            ttl_sec=900,
+        )
+
+    # Always also include direct deterministic normalization of the raw transcript
+    all_candidates = candidate_codes + [transcript]
+    record, matched_code = await _find_user_by_candidate_codes(all_candidates)
+
+    if record and matched_code:
+        enrolled_samples = await db.get_user_voiceprint_samples(record["id"])
+        voice_score: float | None = None
+        voice_status: str = "unavailable"
+
+        if probe_vector and voiced_sec >= 0.4:
+            if not enrolled_samples:
+                # First valid voice login: enroll this owner's speaker voiceprint!
+                voice_status = "enrolled"
+                voice_score = 1.0
+            else:
+                voice_score = compare_voiceprints(enrolled_samples, probe_vector)
+                voice_status = "verified" if voice_score >= VOICE_MATCH_THRESHOLD else "mismatch"
+
+        decision = await ai_decide_voice_login(
+            code_verified=True,
+            voice_match_status=voice_status,  # type: ignore[arg-type]
+            voice_score=voice_score,
+            threshold=VOICE_MATCH_THRESHOLD,
+            transcript=transcript,
+            lang="ka" if resp_lang == "ka" else "en",
+            display_name=record["display_name"],
+            agent_name=record["agent_name"],
+        )
+
+        if decision.allow_login:
+            await guard_cache.record_auth_success(ip)
+            samples_count = len(enrolled_samples)
+            if probe_vector and voiced_sec >= 0.4 and voice_status in ("enrolled", "verified"):
+                samples_count = await db.add_user_voiceprint_sample(record["id"], probe_vector)
+
+            raw_token = await _issue_pq_session(record["id"])
+            user = UserProfile(
+                id=record["id"],
+                display_name=record["display_name"],
+                agent_name=record["agent_name"],
+                crypto_suite=PQ_SUITE_LABEL,
+                voice_enrolled=samples_count > 0,
+                voice_samples=samples_count,
+                created_at=record["created_at"],
+            )
+            return VoiceHandshakeResponse(
+                status="authenticated",
+                agent_reply=decision.agent_reply,
+                transcript=transcript,
+                detected_language="ka" if resp_lang == "ka" else "en",
+                voice_match_status=voice_status,  # type: ignore[arg-type]
+                voice_score=voice_score,
+                cached=cache_hit,
+                token=raw_token,
+                user=user,
+            )
+
+        # Voice mismatch even though code matched!
+        await guard_cache.record_auth_failure(ip)
+        return VoiceHandshakeResponse(
+            status="voice_mismatch",
+            agent_reply=decision.agent_reply,
+            transcript=transcript,
+            detected_language="ka" if resp_lang == "ka" else "en",
+            voice_match_status="mismatch",
+            voice_score=voice_score,
+            cached=cache_hit,
+            extracted_code=matched_code,
+        )
+
+    # Code did not match any user
+    await guard_cache.record_auth_failure(ip)
+    best_extracted = normalize_agent_code(candidate_codes[0]) if candidate_codes else normalize_agent_code(transcript)
+    decision = await ai_decide_voice_login(
+        code_verified=False,
+        voice_match_status="unavailable",
+        voice_score=None,
+        threshold=VOICE_MATCH_THRESHOLD,
+        transcript=transcript,
+        lang="ka" if resp_lang == "ka" else "en",
+    )
+    return VoiceHandshakeResponse(
+        status="unknown_code",
+        agent_reply=decision.agent_reply,
+        transcript=transcript,
+        detected_language="ka" if resp_lang == "ka" else "en",
+        voice_match_status="unavailable",
+        cached=cache_hit,
+        extracted_code=best_extracted if len(best_extracted) >= 6 else None,
+        suggested_code=generate_agent_code(),
+    )
+
+
+@app.post("/api/auth/voiceprint/enroll", response_model=VoiceEnrollResponse)
+async def auth_enroll_voiceprint(
+    request: Request,
+    audio: UploadFile = File(...),
+    lang: str | None = Form(default=None),
+    user: UserProfile = Depends(get_current_user),
+) -> VoiceEnrollResponse:
+    """Record or refine the logged-in owner's speaker voiceprint sample."""
+    hint_lang = _req_lang(request, lang)
+    is_ka = hint_lang == "ka"
+    data = await audio.read()
+    if not data or len(data) < 400:
+        raise HTTPException(
+            status_code=400,
+            detail="ხმა ვერ ჩაიწერა — ისაუბრე 2-3 წამი." if is_ka else "No voice audio captured — speak for 2–3 seconds.",
+        )
+    if len(data) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio clip too large (4MB max)")
+
+    vp_res = await asyncio.to_thread(extract_voiceprint, data)
+    if not vp_res.vector or vp_res.voiced_sec < 0.45:
+        raise HTTPException(
+            status_code=400,
+            detail="ჩანაწერი ძალიან მოკლე ან ჩუმია — ისაუბრე გარკვევით 2-3 წამი."
+            if is_ka
+            else "Voice sample too short or quiet — speak clearly for 2–3 seconds.",
+        )
+
+    transcript = ""
+    try:
+        transcript, _ = await transcribe_audio_bilingual(
+            data, audio.content_type or "audio/webm", hint_lang=hint_lang, context="auth"
+        )
+    except Exception:
+        pass
+
+    count = await db.add_user_voiceprint_sample(user.id, vp_res.vector)
+    return VoiceEnrollResponse(
+        voice_enrolled=True,
+        voice_samples=count,
+        transcript=transcript,
+        agent_reply=(
+            f"შენი ხმის ნიმუში შენახულია ({count}/5). აწი ხმით შესვლისას {user.agent_name} გიცნობს!"
+            if is_ka
+            else f"Your voiceprint sample is saved ({count}/5). {user.agent_name} will recognize your voice at login!"
+        ),
+    )
+
+
+@app.delete("/api/auth/voiceprint", response_model=VoiceEnrollResponse)
+async def auth_clear_voiceprint(
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> VoiceEnrollResponse:
+    is_ka = _req_lang(request) == "ka"
+    await db.clear_user_voiceprint(user.id)
+    return VoiceEnrollResponse(
+        voice_enrolled=False,
+        voice_samples=0,
+        agent_reply=(
+            "ხმის ანაბეჭდი გასუფთავდა — შემდეგ ხმოვან შესვლაზე თავიდან ჩავიწერ."
+            if is_ka
+            else "Voiceprint cleared — I will enroll your voice fresh on your next voice login."
+        ),
     )
 
 
@@ -1200,8 +1522,32 @@ async def transcribe_voice(
     lang: str | None = Form(default=None),
     user: UserProfile = Depends(get_current_user),
 ) -> TranscriptionResponse:
-    """Universal voice-to-text via OpenAI Whisper supporting Georgian (ka) and English (en) on all mobile/desktop browsers."""
+    """
+    Universal bilingual Georgian + English voice transcription (`gpt-4o-transcribe`).
+    Works on iOS Safari PWA (`audio/mp4`), Android Chrome (`audio/webm`), and Desktop.
+    Includes Redis audio-hash caching + per-user/IP rate limiting.
+    """
     effective_lang = _req_lang(request, lang)
+    ip = _client_ip(request)
+    allowed, retry_after = await guard_cache.check_voice_transcribe(user.id, ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"ძალიან ბევრი ხმოვანი მოთხოვნაა — სცადე {retry_after} წამში."
+                if effective_lang == "ka"
+                else f"Too many voice requests — wait {retry_after}s."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(
+            status_code=402,
+            detail="ტოკენები ამოიწურა — შეავსე საწვავი." if effective_lang == "ka" else "Out of tokens — refuel to continue.",
+        )
+
     data = await audio.read()
     if not data or len(data) < 200:
         raise HTTPException(
@@ -1211,47 +1557,40 @@ async def transcribe_voice(
     if len(data) > 12 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Audio clip too large (12MB max)")
 
-    ct = (audio.content_type or "audio/webm").split(";")[0].strip().lower()
-    ext_map = {
-        "audio/webm": "webm",
-        "video/webm": "webm",
-        "audio/mp4": "mp4",
-        "audio/m4a": "m4a",
-        "audio/x-m4a": "m4a",
-        "audio/mpeg": "mp3",
-        "audio/ogg": "ogg",
-        "audio/wav": "wav",
-    }
-    ext = ext_map.get(ct, "webm")
-    filename = f"voice.{ext}"
+    # Cache identical audio clips so accidental double-sends cost 0 tokens
+    cache_key = f"vtx:{effective_lang}:{sha3_key(data)}"
+    cached = await guard_cache.cache_get(cache_key)
+    if cached is not None:
+        return TranscriptionResponse(
+            text=str(cached.get("text") or ""),
+            language="ka" if cached.get("language") == "ka" else "en",
+        )
 
-    cfg = get_settings()
-    client = AsyncOpenAI(api_key=cfg.openai_api_key)
     try:
-        resp = await client.audio.transcriptions.create(
-            model="whisper-1",
-            file=(filename, data, ct),
-            language="ka" if effective_lang == "ka" else "en",
-            prompt=(
-                "ქართული ენა, თბილისი, საქართველოს ბანკი, ტოკენები, შეხვედრა, საჩუქარი."
-                if effective_lang == "ka"
-                else "Personal agent task delegation, reminders, gifts, travel, emails."
-            ),
+        text, detected_lang = await transcribe_audio_bilingual(
+            data,
+            audio.content_type or "audio/webm",
+            hint_lang=effective_lang,
+            context="stage",
         )
     except Exception as exc:
-        logger.exception("Whisper transcription failed")
+        logger.exception("Bilingual transcription failed")
         raise HTTPException(status_code=502, detail=f"Voice transcription failed: {str(exc)[:140]}")
 
-    text = (getattr(resp, "text", "") or "").strip()
+    await guard_cache.cache_set(
+        cache_key,
+        {"text": text, "language": detected_lang},
+        ttl_sec=600,
+    )
+
     if text:
-        # Lightweight metering (~150 tokens per short voice note)
         est_tokens = max(80, min(600, len(data) // 600))
         wallet = await db.record_token_usage(user.id, None, "voice_transcribe", est_tokens, 0)
         await event_bus.publish(user.id, "tokens.updated", wallet.model_dump(mode="json"))
 
     return TranscriptionResponse(
         text=text,
-        language="ka" if effective_lang == "ka" else "en",
+        language=detected_lang,
     )
 
 

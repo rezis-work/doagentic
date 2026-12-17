@@ -24,6 +24,8 @@ export type AgenticCheckoutResponse = components['schemas']['AgenticCheckoutResp
 export type BogSandboxCompleteResponse = components['schemas']['BogSandboxCompleteResponse']
 export type UserProfile = components['schemas']['UserProfile']
 export type HandshakeResponse = components['schemas']['HandshakeResponse']
+export type VoiceHandshakeResponse = components['schemas']['VoiceHandshakeResponse']
+export type VoiceEnrollResponse = components['schemas']['VoiceEnrollResponse']
 export type AwakenAgentResponse = components['schemas']['AwakenAgentResponse']
 export type RotateCodeResponse = components['schemas']['RotateCodeResponse']
 export type CalendarEvent = components['schemas']['CalendarEvent']
@@ -105,11 +107,38 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  // Agent-Native Handshake Auth
+  // Agent-Native Handshake Auth (Text + AI Voice Login)
   handshake: (message: string) =>
     request<HandshakeResponse>('/api/auth/handshake', {
       method: 'POST',
       body: JSON.stringify({ message, lang: getStoredLang() }),
+    }),
+
+  voiceHandshake: async (blob: Blob): Promise<VoiceHandshakeResponse> => {
+    const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm'
+    const form = new FormData()
+    form.append('audio', blob, `voice-auth.${ext}`)
+    form.append('lang', getStoredLang())
+    return request<VoiceHandshakeResponse>('/api/auth/voice-handshake', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  enrollVoiceprint: async (blob: Blob): Promise<VoiceEnrollResponse> => {
+    const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm'
+    const form = new FormData()
+    form.append('audio', blob, `voice-enroll.${ext}`)
+    form.append('lang', getStoredLang())
+    return request<VoiceEnrollResponse>('/api/auth/voiceprint/enroll', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  clearVoiceprint: () =>
+    request<VoiceEnrollResponse>('/api/auth/voiceprint', {
+      method: 'DELETE',
     }),
 
   awaken: (display_name: string, agent_name: string, custom_code?: string) =>

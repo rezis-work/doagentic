@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
+  AudioLines,
   Check,
   Copy,
   KeyRound,
   Loader2,
   Mic,
-  MicOff,
+  ShieldAlert,
   Sparkles,
+  Square,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import {
@@ -16,6 +18,7 @@ import {
   type AwakenAgentResponse,
   type HandshakeResponse,
   type UserProfile,
+  type VoiceHandshakeResponse,
 } from '../api/client'
 import { LanguageToggle, useI18n } from '../i18n/LanguageContext'
 
@@ -23,32 +26,29 @@ interface AgentGateProps {
   onAuthenticated: (user: UserProfile, greeting?: string) => void
 }
 
-type SpeechRecognitionCtor = new () => {
-  lang: string
-  interimResults: boolean
-  maxAlternatives: number
-  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
-  onerror: (() => void) | null
-  onend: (() => void) | null
-  start: () => void
-  stop: () => void
-}
-
-function getSpeechCtor(): SpeechRecognitionCtor | null {
-  const w = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor
-    webkitSpeechRecognition?: SpeechRecognitionCtor
+function pickSupportedMimeType(): string {
+  if (typeof MediaRecorder === 'undefined') return ''
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ]
+  for (const type of candidates) {
+    if (MediaRecorder.isTypeSupported(type)) return type
   }
-  return w.SpeechRecognition || w.webkitSpeechRecognition || null
+  return ''
 }
 
 export function AgentGate({ onAuthenticated }: AgentGateProps) {
-  const { lang, t } = useI18n()
+  const { lang, setLang, t } = useI18n()
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-  const [listening, setListening] = useState(false)
+  const [voiceState, setVoiceState] = useState<'idle' | 'recording' | 'verifying'>('idle')
+  const [voiceLevel, setVoiceLevel] = useState(0)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [unknownReply, setUnknownReply] = useState<HandshakeResponse | null>(null)
+  const [voiceFeedback, setVoiceFeedback] = useState<VoiceHandshakeResponse | null>(null)
 
   const [awakenOpen, setAwakenOpen] = useState(false)
   const [displayName, setDisplayName] = useState('')
@@ -57,12 +57,38 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
   const [minted, setMinted] = useState<AwakenAgentResponse | null>(null)
   const [copied, setCopied] = useState(false)
 
-  const recRef = useRef<InstanceType<SpeechRecognitionCtor> | null>(null)
-  const speechSupported = typeof window !== 'undefined' && Boolean(getSpeechCtor())
+  const mediaRef = useRef<MediaRecorder | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const chunksRef = useRef<Blob[]>([])
+  const rafRef = useRef<number | null>(null)
+  const audioCtxRef = useRef<AudioContext | null>(null)
+
+  const cleanupAudio = () => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {})
+      audioCtxRef.current = null
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((tr) => tr.stop())
+      streamRef.current = null
+    }
+    setVoiceLevel(0)
+  }
 
   useEffect(() => {
     return () => {
-      recRef.current?.stop()
+      try {
+        if (mediaRef.current && mediaRef.current.state !== 'inactive') {
+          mediaRef.current.stop()
+        }
+      } catch {
+        // ignore
+      }
+      cleanupAudio()
     }
   }, [])
 
@@ -72,6 +98,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
     setBusy(true)
     setErrorMsg(null)
     setUnknownReply(null)
+    setVoiceFeedback(null)
     try {
       const res = await api.handshake(text)
       if (res.status === 'authenticated' && res.token && res.user) {
@@ -87,30 +114,102 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
     }
   }
 
-  const toggleVoice = () => {
-    const Ctor = getSpeechCtor()
-    if (!Ctor) return
-    if (listening) {
-      recRef.current?.stop()
-      setListening(false)
+  const startVoiceLogin = async () => {
+    if (busy || voiceState !== 'idle') return
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setErrorMsg(t('voice_mic_error'))
       return
     }
-    const rec = new Ctor()
-    rec.lang = lang === 'ka' ? 'ka-GE' : 'en-US'
-    rec.interimResults = false
-    rec.maxAlternatives = 1
-    rec.onresult = (e) => {
-      const spoken = e.results?.[0]?.[0]?.transcript || ''
-      if (spoken) {
-        setMessage(spoken)
-        void submitHandshake(spoken)
+    setErrorMsg(null)
+    setUnknownReply(null)
+    setVoiceFeedback(null)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      streamRef.current = stream
+      chunksRef.current = []
+
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+        const ctx = new AudioCtx()
+        audioCtxRef.current = ctx
+        const src = ctx.createMediaStreamSource(stream)
+        const analyser = ctx.createAnalyser()
+        analyser.fftSize = 256
+        src.connect(analyser)
+        const data = new Uint8Array(analyser.frequencyBinCount)
+        const tick = () => {
+          analyser.getByteFrequencyData(data)
+          let sum = 0
+          for (let i = 0; i < data.length; i++) sum += data[i]
+          setVoiceLevel(Math.min(1, (sum / data.length / 255) * 2.4))
+          rafRef.current = requestAnimationFrame(tick)
+        }
+        tick()
+      } catch {
+        // optional visualizer
       }
+
+      const mimeType = pickSupportedMimeType()
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+      mediaRef.current = recorder
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data)
+      }
+
+      recorder.onstop = async () => {
+        const recordedType = recorder.mimeType || mimeType || 'audio/webm'
+        const blob = new Blob(chunksRef.current, { type: recordedType })
+        cleanupAudio()
+        if (blob.size < 400) {
+          setVoiceState('idle')
+          return
+        }
+        setVoiceState('verifying')
+        try {
+          const res = await api.voiceHandshake(blob)
+          if (res.detected_language === 'ka' && lang !== 'ka') {
+            setLang('ka')
+          }
+          if (res.status === 'authenticated' && res.token && res.user) {
+            setSessionToken(res.token)
+            onAuthenticated(res.user, res.agent_reply)
+            return
+          }
+          setVoiceFeedback(res)
+          if (res.transcript) {
+            setMessage(res.extracted_code || res.transcript)
+          }
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : t('voice_mic_error'))
+        } finally {
+          setVoiceState('idle')
+        }
+      }
+
+      recorder.start()
+      setVoiceState('recording')
+    } catch {
+      cleanupAudio()
+      setVoiceState('idle')
+      setErrorMsg(t('voice_mic_error'))
     }
-    rec.onerror = () => setListening(false)
-    rec.onend = () => setListening(false)
-    recRef.current = rec
-    setListening(true)
-    rec.start()
+  }
+
+  const stopVoiceLogin = () => {
+    if (mediaRef.current && mediaRef.current.state !== 'inactive') {
+      mediaRef.current.stop()
+    }
+  }
+
+  const toggleVoiceLogin = () => {
+    if (voiceState === 'idle') {
+      void startVoiceLogin()
+    } else if (voiceState === 'recording') {
+      stopVoiceLogin()
+    }
   }
 
   const submitAwaken = async (overrideCode?: string) => {
@@ -126,6 +225,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
       setSessionToken(res.token)
       setMinted(res)
       setUnknownReply(null)
+      setVoiceFeedback(null)
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not awaken agent')
     } finally {
@@ -142,6 +242,8 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
       // ignore
     }
   }
+
+  const bars = [0.55, 1.0, 0.78, 0.48, 0.85]
 
   return (
     <div className="relative flex min-h-dvh w-full max-w-full flex-col items-center justify-center overflow-x-clip px-4 pt-16 pb-12">
@@ -233,8 +335,55 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
-              className="mt-8 space-y-4"
+              className="mt-7 space-y-4"
             >
+              {/* Primary AI Voice Login Orb / Bar (Works in Georgian & English on iOS/Android/Desktop!) */}
+              <div className="rounded-2xl border border-amber-300/20 bg-[#12151C]/95 p-4 text-center shadow-[0_24px_60px_-30px_rgba(0,0,0,0.95)]">
+                <button
+                  type="button"
+                  disabled={busy || voiceState === 'verifying'}
+                  onClick={toggleVoiceLogin}
+                  className={`relative flex w-full items-center justify-center gap-3 rounded-xl border px-4 py-3.5 text-xs sm:text-sm font-semibold transition active:scale-[0.99] disabled:opacity-60 ${
+                    voiceState === 'recording'
+                      ? 'border-emerald-400/70 bg-emerald-400/18 text-emerald-100 shadow-[0_0_32px_-6px_rgba(63,210,155,0.5)]'
+                      : voiceState === 'verifying'
+                        ? 'border-amber-300/50 bg-amber-300/15 text-amber-100'
+                        : 'border-amber-300/35 bg-gradient-to-r from-amber-300/15 via-amber-300/10 to-emerald-400/10 text-amber-100 hover:border-amber-300/60 hover:bg-amber-300/20'
+                  }`}
+                >
+                  {voiceState === 'verifying' ? (
+                    <>
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-300" />
+                      <span>{t('voice_login_verifying')}</span>
+                    </>
+                  ) : voiceState === 'recording' ? (
+                    <>
+                      <Square className="h-3.5 w-3.5 shrink-0 fill-current text-emerald-300" />
+                      <span className="flex h-4 items-center gap-0.5">
+                        {bars.map((mult, idx) => (
+                          <span
+                            key={idx}
+                            style={{
+                              height: `${Math.max(22, Math.round((0.22 + voiceLevel * mult) * 100))}%`,
+                            }}
+                            className="w-0.5 rounded-full bg-emerald-300 transition-all duration-75"
+                          />
+                        ))}
+                      </span>
+                      <span className="truncate">{t('voice_login_listening')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="h-4 w-4 shrink-0 text-amber-300" />
+                      <span className="truncate">{t('voice_login_cta')}</span>
+                      <AudioLines className="hidden h-4 w-4 shrink-0 text-emerald-300/80 sm:inline" />
+                    </>
+                  )}
+                </button>
+                <p className="mt-2 text-[11px] text-zinc-500">{t('voice_login_hint')}</p>
+              </div>
+
+              {/* Typed Code Handshake Input */}
               <div className="rounded-2xl border border-white/[0.1] bg-[#13151B]/95 p-2.5 sm:p-3 shadow-[0_24px_60px_-30px_rgba(0,0,0,0.95)] focus-within:border-amber-300/45 transition">
                 <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
                   <input
@@ -245,28 +394,12 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                       if (e.key === 'Enter') void submitHandshake()
                     }}
                     placeholder={t('gate_placeholder')}
-                    autoFocus
                     className="min-w-0 flex-1 bg-transparent px-2.5 py-2.5 text-sm sm:px-3 sm:text-base text-[#F4F2EC] placeholder:text-zinc-500 focus:outline-none"
                   />
 
-                  {speechSupported && (
-                    <button
-                      type="button"
-                      onClick={toggleVoice}
-                      title={listening ? t('gate_voice_stop') : t('gate_voice_start')}
-                      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
-                        listening
-                          ? 'border-emerald-400/60 bg-emerald-400/20 text-emerald-200'
-                          : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:border-white/20 hover:text-white'
-                      }`}
-                    >
-                      {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                    </button>
-                  )}
-
                   <button
                     type="button"
-                    disabled={!message.trim() || busy}
+                    disabled={!message.trim() || busy || voiceState !== 'idle'}
                     onClick={() => void submitHandshake()}
                     className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-amber-300 px-3 sm:px-4 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200 disabled:opacity-40"
                   >
@@ -282,7 +415,69 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                 </div>
               </div>
 
-              {errorMsg && <p className="text-center text-xs text-rose-300">{errorMsg}</p>}
+              {errorMsg && <p className="break-words text-center text-xs text-rose-300">{errorMsg}</p>}
+
+              {/* AI Voice Login Feedback Card */}
+              <AnimatePresence>
+                {voiceFeedback && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    className={`rounded-2xl border p-4 sm:p-5 ${
+                      voiceFeedback.status === 'voice_mismatch'
+                        ? 'border-rose-400/35 bg-rose-500/[0.07]'
+                        : 'border-amber-300/25 bg-amber-300/[0.05]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {voiceFeedback.status === 'voice_mismatch' && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/35 bg-rose-500/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase text-rose-200">
+                          <ShieldAlert className="h-3 w-3" />
+                          {t('voice_login_mismatch_badge')}
+                          {voiceFeedback.voice_score != null
+                            ? ` · ${Math.round(voiceFeedback.voice_score * 100)}%`
+                            : ''}
+                        </span>
+                      )}
+                      {voiceFeedback.transcript && (
+                        <span className="min-w-0 break-words font-mono text-[11px] text-zinc-400">
+                          {t('voice_login_heard')} “{voiceFeedback.transcript}”
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="mt-2 break-words text-xs leading-relaxed text-amber-100/95">
+                      {voiceFeedback.agent_reply}
+                    </p>
+
+                    {voiceFeedback.status === 'unknown_code' && (
+                      <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                        {voiceFeedback.extracted_code && voiceFeedback.extracted_code.length >= 6 && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void submitAwaken(voiceFeedback.extracted_code!)}
+                            className="rounded-xl bg-amber-300 px-3.5 py-2 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200"
+                          >
+                            {t('gate_wake_with')} “{voiceFeedback.extracted_code}”
+                          </button>
+                        )}
+                        {voiceFeedback.suggested_code && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void submitAwaken(voiceFeedback.suggested_code || undefined)}
+                            className="rounded-xl border border-white/15 bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-[#F4F2EC] transition hover:bg-white/[0.1]"
+                          >
+                            {t('gate_mint_fresh')} ({voiceFeedback.suggested_code})
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               <AnimatePresence>
                 {unknownReply && (
@@ -292,7 +487,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                     exit={{ opacity: 0, y: -6 }}
                     className="rounded-2xl border border-amber-300/25 bg-amber-300/[0.05] p-5"
                   >
-                    <p className="text-xs leading-relaxed text-amber-100/90">
+                    <p className="break-words text-xs leading-relaxed text-amber-100/90">
                       {unknownReply.agent_reply}
                     </p>
                     <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -326,6 +521,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                     onClick={() => {
                       setAwakenOpen(true)
                       setUnknownReply(null)
+                      setVoiceFeedback(null)
                     }}
                     className="inline-flex items-center gap-1.5 text-xs text-zinc-400 transition hover:text-amber-200"
                   >

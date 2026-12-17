@@ -23,6 +23,8 @@ dependencies = [
     "dilithium-py>=1.5.1",
     "redis>=8.2.1",
     "pywebpush>=2.5.0",
+    "numpy>=2.5.5",
+    "av>=19.1.0",
 ]
 
 [build-system]

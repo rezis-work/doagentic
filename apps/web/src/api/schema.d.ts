@@ -41,6 +41,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/voice-handshake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Voice Handshake
+         * @description AI Voice Login Gatekeeper:
+         *     1. Distributed Redis anti-hammer rate limit + progressive failure lockout.
+         *     2. Multi-layer Redis cache (audio SHA3-256 -> transcription + voiceprint; transcript -> AI extraction).
+         *     3. Bilingual Georgian + English `gpt-4o-transcribe` speech understanding.
+         *     4. Real 35-dim acoustic speaker voiceprint extraction & cosine verification (enroll on 1st valid voice login).
+         *     5. Cryptographic PQ code verification + AI gatekeeper decision.
+         */
+        post: operations["auth_voice_handshake_api_auth_voice_handshake_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/voiceprint/enroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Enroll Voiceprint
+         * @description Record or refine the logged-in owner's speaker voiceprint sample.
+         */
+        post: operations["auth_enroll_voiceprint_api_auth_voiceprint_enroll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/voiceprint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Auth Clear Voiceprint */
+        delete: operations["auth_clear_voiceprint_api_auth_voiceprint_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/awaken": {
         parameters: {
             query?: never;
@@ -408,7 +470,9 @@ export interface paths {
         put?: never;
         /**
          * Transcribe Voice
-         * @description Universal voice-to-text via OpenAI Whisper supporting Georgian (ka) and English (en) on all mobile/desktop browsers.
+         * @description Universal bilingual Georgian + English voice transcription (`gpt-4o-transcribe`).
+         *     Works on iOS Safari PWA (`audio/mp4`), Android Chrome (`audio/webm`), and Desktop.
+         *     Includes Redis audio-hash caching + per-user/IP rate limiting.
          */
         post: operations["transcribe_voice_api_voice_transcribe_post"];
         delete?: never;
@@ -804,6 +868,26 @@ export interface components {
              * @default false
              */
             recommended: boolean;
+        };
+        /** Body_auth_enroll_voiceprint_api_auth_voiceprint_enroll_post */
+        Body_auth_enroll_voiceprint_api_auth_voiceprint_enroll_post: {
+            /**
+             * Audio
+             * Format: binary
+             */
+            audio: string;
+            /** Lang */
+            lang?: string | null;
+        };
+        /** Body_auth_voice_handshake_api_auth_voice_handshake_post */
+        Body_auth_voice_handshake_api_auth_voice_handshake_post: {
+            /**
+             * Audio
+             * Format: binary
+             */
+            audio: string;
+            /** Lang */
+            lang?: string | null;
         };
         /** Body_transcribe_voice_api_voice_transcribe_post */
         Body_transcribe_voice_api_voice_transcribe_post: {
@@ -1645,6 +1729,16 @@ export interface components {
              */
             crypto_suite: string;
             /**
+             * Voice Enrolled
+             * @default false
+             */
+            voice_enrolled: boolean;
+            /**
+             * Voice Samples
+             * @default 0
+             */
+            voice_samples: number;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1662,6 +1756,61 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** VoiceEnrollResponse */
+        VoiceEnrollResponse: {
+            /** Voice Enrolled */
+            voice_enrolled: boolean;
+            /** Voice Samples */
+            voice_samples: number;
+            /**
+             * Transcript
+             * @default
+             */
+            transcript: string;
+            /** Agent Reply */
+            agent_reply: string;
+        };
+        /** VoiceHandshakeResponse */
+        VoiceHandshakeResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "authenticated" | "voice_mismatch" | "unknown_code" | "unclear_audio";
+            /** Agent Reply */
+            agent_reply: string;
+            /**
+             * Transcript
+             * @default
+             */
+            transcript: string;
+            /**
+             * Detected Language
+             * @default en
+             * @enum {string}
+             */
+            detected_language: "en" | "ka";
+            /**
+             * Voice Match Status
+             * @default unavailable
+             * @enum {string}
+             */
+            voice_match_status: "verified" | "enrolled" | "mismatch" | "unavailable";
+            /** Voice Score */
+            voice_score?: number | null;
+            /**
+             * Cached
+             * @default false
+             */
+            cached: boolean;
+            /** Token */
+            token?: string | null;
+            user?: components["schemas"]["UserProfile"] | null;
+            /** Extracted Code */
+            extracted_code?: string | null;
+            /** Suggested Code */
+            suggested_code?: string | null;
         };
     };
     responses: never;
@@ -1721,6 +1870,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_voice_handshake_api_auth_voice_handshake_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_auth_voice_handshake_api_auth_voice_handshake_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceHandshakeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_enroll_voiceprint_api_auth_voiceprint_enroll_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_auth_enroll_voiceprint_api_auth_voiceprint_enroll_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceEnrollResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_clear_voiceprint_api_auth_voiceprint_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceEnrollResponse"];
                 };
             };
         };

@@ -352,6 +352,8 @@ class UserProfile(BaseModel):
     display_name: str
     agent_name: str
     crypto_suite: str = "PQ-v1 · ML-DSA-65 (FIPS 204) + scrypt-512 + SHA3-512"
+    voice_enrolled: bool = False
+    voice_samples: int = 0
     created_at: datetime
 
 
@@ -367,6 +369,27 @@ class HandshakeResponse(BaseModel):
     user: UserProfile | None = None
     extracted_code: str | None = None
     suggested_code: str | None = None
+
+
+class VoiceHandshakeResponse(BaseModel):
+    status: Literal["authenticated", "voice_mismatch", "unknown_code", "unclear_audio"]
+    agent_reply: str
+    transcript: str = ""
+    detected_language: LangCode = "en"
+    voice_match_status: Literal["verified", "enrolled", "mismatch", "unavailable"] = "unavailable"
+    voice_score: float | None = None
+    cached: bool = False
+    token: str | None = None
+    user: UserProfile | None = None
+    extracted_code: str | None = None
+    suggested_code: str | None = None
+
+
+class VoiceEnrollResponse(BaseModel):
+    voice_enrolled: bool
+    voice_samples: int
+    transcript: str = ""
+    agent_reply: str
 
 
 class AwakenAgentRequest(BaseModel):

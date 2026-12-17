@@ -92,6 +92,7 @@ class Database:
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_tier TEXT NOT NULL DEFAULT 'free';")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_limit BIGINT NOT NULL DEFAULT 50000;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_used BIGINT NOT NULL DEFAULT 0;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS voiceprint_json JSONB;")
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS token_ledger (
@@ -308,12 +309,53 @@ class Database:
 
     @staticmethod
     def _row_to_user(row: dict[str, Any]) -> UserProfile:
+        vp = row.get("voiceprint_json") or {}
+        samples = vp.get("samples", []) if isinstance(vp, dict) else []
         return UserProfile(
             id=row["id"],
             display_name=row["display_name"],
             agent_name=row["agent_name"],
+            voice_enrolled=len(samples) > 0,
+            voice_samples=len(samples),
             created_at=row["created_at"],
         )
+
+    async def get_user_voiceprint_samples(self, user_id: str) -> list[list[float]]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT voiceprint_json FROM users WHERE id = %s;", (user_id,))
+            row = await cur.fetchone()
+            if not row or not row.get("voiceprint_json"):
+                return []
+            vp = row["voiceprint_json"]
+            if isinstance(vp, dict) and isinstance(vp.get("samples"), list):
+                return [list(s) for s in vp["samples"] if isinstance(s, list) and s]
+            return []
+
+    async def add_user_voiceprint_sample(
+        self,
+        user_id: str,
+        vector: list[float],
+        max_samples: int = 5,
+    ) -> int:
+        assert self.pool is not None
+        existing = await self.get_user_voiceprint_samples(user_id)
+        updated = (existing + [vector])[-max_samples:]
+        payload = {"samples": updated, "version": "mfcc35-v1"}
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE users SET voiceprint_json = %s::jsonb WHERE id = %s;",
+                (json.dumps(payload), user_id),
+            )
+        return len(updated)
+
+    async def clear_user_voiceprint(self, user_id: str) -> None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE users SET voiceprint_json = NULL WHERE id = %s;",
+                (user_id,),
+            )
 
     async def create_user(
         self,
