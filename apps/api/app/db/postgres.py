@@ -1,4 +1,5 @@
 import json
+import math
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -31,10 +32,20 @@ def _format_vector(embedding: list[float]) -> str:
     return "[" + ",".join(f"{x:.8f}" for x in embedding) + "]"
 
 
+def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na > 0 and nb > 0 else 0.0
+
+
 class Database:
     def __init__(self) -> None:
         self.settings = get_settings()
         self.pool: AsyncConnectionPool | None = None
+        self.has_pgvector: bool = False
 
     async def open(self) -> None:
         self.pool = AsyncConnectionPool(
@@ -55,7 +66,11 @@ class Database:
     async def init_schema(self) -> None:
         assert self.pool is not None
         async with self.pool.connection() as conn:
-            await conn.execute("CREATE EXTENSION IF NOT EXISTS vector;")
+            try:
+                await conn.execute("CREATE EXTENSION IF NOT EXISTS vector;")
+                self.has_pgvector = True
+            except Exception:
+                self.has_pgvector = False
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS users (
@@ -185,19 +200,34 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS idx_activity_user_created ON activity_events (user_id, created_at DESC);"
             )
 
-            await conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS memories (
-                    id TEXT PRIMARY KEY,
-                    user_id TEXT,
-                    content TEXT NOT NULL,
-                    category TEXT NOT NULL DEFAULT 'preference',
-                    embedding vector(1536) NOT NULL,
-                    source_goal_id TEXT REFERENCES goals(id) ON DELETE SET NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                );
-                """
-            )
+            if self.has_pgvector:
+                await conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS memories (
+                        id TEXT PRIMARY KEY,
+                        user_id TEXT,
+                        content TEXT NOT NULL,
+                        category TEXT NOT NULL DEFAULT 'preference',
+                        embedding vector(1536) NOT NULL,
+                        source_goal_id TEXT REFERENCES goals(id) ON DELETE SET NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    );
+                    """
+                )
+            else:
+                await conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS memories (
+                        id TEXT PRIMARY KEY,
+                        user_id TEXT,
+                        content TEXT NOT NULL,
+                        category TEXT NOT NULL DEFAULT 'preference',
+                        embedding DOUBLE PRECISION[] NOT NULL,
+                        source_goal_id TEXT REFERENCES goals(id) ON DELETE SET NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    );
+                    """
+                )
             await conn.execute("ALTER TABLE memories ADD COLUMN IF NOT EXISTS user_id TEXT;")
             await conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_user ON memories (user_id);")
 
@@ -576,39 +606,68 @@ class Database:
         source_goal_id: str | None = None,
     ) -> MemoryItem:
         assert self.pool is not None
-        vec = _format_vector(embedding)
         async with self.pool.connection() as conn:
-            dup_cur = await conn.execute(
-                """
-                SELECT id, content, category, source_goal_id, created_at,
-                       1 - (embedding <=> %s::vector) AS similarity
-                FROM memories
-                WHERE user_id = %s
-                ORDER BY embedding <=> %s::vector
-                LIMIT 1;
-                """,
-                (vec, user_id, vec),
-            )
-            existing = await dup_cur.fetchone()
-            if existing and float(existing["similarity"]) > 0.90:
-                return MemoryItem(
-                    id=existing["id"],
-                    content=existing["content"],
-                    category=existing["category"],
-                    source_goal_id=existing["source_goal_id"],
-                    created_at=existing["created_at"],
+            if self.has_pgvector:
+                vec = _format_vector(embedding)
+                dup_cur = await conn.execute(
+                    """
+                    SELECT id, content, category, source_goal_id, created_at,
+                           1 - (embedding <=> %s::vector) AS similarity
+                    FROM memories
+                    WHERE user_id = %s
+                    ORDER BY embedding <=> %s::vector
+                    LIMIT 1;
+                    """,
+                    (vec, user_id, vec),
                 )
+                existing = await dup_cur.fetchone()
+                if existing and float(existing["similarity"]) > 0.90:
+                    return MemoryItem(
+                        id=existing["id"],
+                        content=existing["content"],
+                        category=existing["category"],
+                        source_goal_id=existing["source_goal_id"],
+                        created_at=existing["created_at"],
+                    )
 
-            mem_id = f"mem_{uuid.uuid4().hex[:12]}"
-            cur = await conn.execute(
-                """
-                INSERT INTO memories (id, user_id, content, category, embedding, source_goal_id)
-                VALUES (%s, %s, %s, %s, %s::vector, %s)
-                RETURNING id, content, category, source_goal_id, created_at;
-                """,
-                (mem_id, user_id, content, category, vec, source_goal_id),
-            )
-            row = await cur.fetchone()
+                mem_id = f"mem_{uuid.uuid4().hex[:12]}"
+                cur = await conn.execute(
+                    """
+                    INSERT INTO memories (id, user_id, content, category, embedding, source_goal_id)
+                    VALUES (%s, %s, %s, %s, %s::vector, %s)
+                    RETURNING id, content, category, source_goal_id, created_at;
+                    """,
+                    (mem_id, user_id, content, category, vec, source_goal_id),
+                )
+                row = await cur.fetchone()
+            else:
+                cur_all = await conn.execute(
+                    """
+                    SELECT id, content, category, source_goal_id, created_at, embedding
+                    FROM memories
+                    WHERE user_id = %s;
+                    """,
+                    (user_id,),
+                )
+                for ex in await cur_all.fetchall():
+                    if _cosine_similarity(embedding, list(ex["embedding"])) > 0.90:
+                        return MemoryItem(
+                            id=ex["id"],
+                            content=ex["content"],
+                            category=ex["category"],
+                            source_goal_id=ex["source_goal_id"],
+                            created_at=ex["created_at"],
+                        )
+                mem_id = f"mem_{uuid.uuid4().hex[:12]}"
+                cur = await conn.execute(
+                    """
+                    INSERT INTO memories (id, user_id, content, category, embedding, source_goal_id)
+                    VALUES (%s, %s, %s, %s, %s::double precision[], %s)
+                    RETURNING id, content, category, source_goal_id, created_at;
+                    """,
+                    (mem_id, user_id, content, category, embedding, source_goal_id),
+                )
+                row = await cur.fetchone()
         assert row is not None
         return MemoryItem.model_validate(row)
 
@@ -620,31 +679,57 @@ class Database:
         min_similarity: float = 0.25,
     ) -> list[MemoryItem]:
         assert self.pool is not None
-        vec = _format_vector(embedding)
         async with self.pool.connection() as conn:
+            if self.has_pgvector:
+                vec = _format_vector(embedding)
+                cur = await conn.execute(
+                    """
+                    SELECT id, content, category, source_goal_id, created_at,
+                           1 - (embedding <=> %s::vector) AS similarity
+                    FROM memories
+                    WHERE user_id = %s
+                      AND 1 - (embedding <=> %s::vector) >= %s
+                    ORDER BY embedding <=> %s::vector
+                    LIMIT %s;
+                    """,
+                    (vec, user_id, vec, min_similarity, vec, limit),
+                )
+                rows = await cur.fetchall()
+                return [
+                    MemoryItem(
+                        id=r["id"],
+                        content=r["content"],
+                        category=r["category"],
+                        source_goal_id=r["source_goal_id"],
+                        created_at=r["created_at"],
+                    )
+                    for r in rows
+                ]
+
             cur = await conn.execute(
                 """
-                SELECT id, content, category, source_goal_id, created_at,
-                       1 - (embedding <=> %s::vector) AS similarity
+                SELECT id, content, category, source_goal_id, created_at, embedding
                 FROM memories
-                WHERE user_id = %s
-                  AND 1 - (embedding <=> %s::vector) >= %s
-                ORDER BY embedding <=> %s::vector
-                LIMIT %s;
+                WHERE user_id = %s;
                 """,
-                (vec, user_id, vec, min_similarity, vec, limit),
+                (user_id,),
             )
-            rows = await cur.fetchall()
-        return [
-            MemoryItem(
-                id=r["id"],
-                content=r["content"],
-                category=r["category"],
-                source_goal_id=r["source_goal_id"],
-                created_at=r["created_at"],
-            )
-            for r in rows
-        ]
+            scored: list[tuple[float, dict[str, Any]]] = []
+            for r in await cur.fetchall():
+                sim = _cosine_similarity(embedding, list(r["embedding"]))
+                if sim >= min_similarity:
+                    scored.append((sim, r))
+            scored.sort(key=lambda pair: pair[0], reverse=True)
+            return [
+                MemoryItem(
+                    id=r["id"],
+                    content=r["content"],
+                    category=r["category"],
+                    source_goal_id=r["source_goal_id"],
+                    created_at=r["created_at"],
+                )
+                for _, r in scored[:limit]
+            ]
 
     async def list_memories(self, user_id: str, limit: int = 25) -> list[MemoryItem]:
         assert self.pool is not None
