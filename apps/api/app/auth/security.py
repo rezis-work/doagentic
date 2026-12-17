@@ -59,7 +59,8 @@ def normalize_agent_code(raw_input: str) -> str:
                 changed = True
 
     text = text.lower()
-    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    # Allow Latin, Georgian Mkhedruli (ა-ჰ), and digits — so Georgian custom codes work too!
+    text = re.sub(r"[^a-z0-9\u10d0-\u10fa]+", "-", text).strip("-")
     return text
 
 

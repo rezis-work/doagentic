@@ -155,7 +155,9 @@ def _lang_rule(lang: Literal["en", "ka"]) -> str:
         return (
             " LANGUAGE REQUIREMENT: Write ALL user-facing text (titles, headlines, agent_note, option titles/subtitles/pros/tradeoffs, "
             "drafts, plan steps, steering_chips, tone_chips, action button labels, dossier sections, summaries, highlights, follow_ups, and learned memories) "
-            "in natural, modern, idiomatic Georgian (ქართული ენა). Keep JSON field keys, IDs, enum values, and URLs unchanged."
+            "in clean, natural, idiomatic Georgian (ქართული ენა, მხედრული დამწერლობა). "
+            "STRICT SCRIPT RULE: Use ONLY Georgian script (ა-ჰ), standard punctuation, numbers, and proper Latin brand/place names or URLs — "
+            "NEVER output Chinese, Japanese, Russian/Cyrillic, or mixed random characters. Keep JSON field keys, IDs, enum values, and URLs unchanged."
         )
     return ""
 
