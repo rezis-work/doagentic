@@ -36,6 +36,7 @@ import { MissionWorkspace } from './components/MissionWorkspace'
 import { OutcomeDossier } from './components/OutcomeDossier'
 import { PulseRail } from './components/PulseRail'
 import { TokenFuelDrawer } from './components/TokenFuelDrawer'
+import { VoiceRecorderButton } from './components/VoiceRecorderButton'
 import { MorphingCard } from './components/cards/MorphingCard'
 import { LanguageToggle, useI18n } from './i18n/LanguageContext'
 
@@ -733,12 +734,12 @@ export function App() {
         </main>
       </div>
 
-      {/* Mobile-Native Frosted Bottom Navigation Dock */}
+      {/* Mobile-Native Frosted Bottom Navigation Dock with Center Voice Orb */}
       <nav
         aria-label="Mobile navigation"
-        className="pb-safe fixed right-0 bottom-0 left-0 z-30 border-t border-white/[0.08] bg-[#0B0C0F]/92 px-3 pt-2 backdrop-blur-xl lg:hidden"
+        className="pb-safe fixed right-0 bottom-0 left-0 z-30 border-t border-white/[0.08] bg-[#0B0C0F]/92 px-2 pt-2 backdrop-blur-xl lg:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
+        <div className="mx-auto grid max-w-md grid-cols-5 items-center gap-1">
           <button
             type="button"
             onClick={() => {
@@ -773,6 +774,22 @@ export function App() {
               {handledGoals.length > 0 ? ` · ${handledGoals.length}` : ''}
             </span>
           </button>
+
+          {/* Center Floating Voice Delegation Orb */}
+          <div className="flex flex-col items-center justify-center">
+            <VoiceRecorderButton
+              variant="fab"
+              onTranscript={async (spoken) => {
+                setMobileTab('stage')
+                setActiveDossierId(null)
+                await handleDropIntent(spoken, 'prep', [])
+              }}
+              onError={(msg) => {
+                setGreeting(msg)
+                setTimeout(() => setGreeting(null), 5000)
+              }}
+            />
+          </div>
 
           <button
             type="button"

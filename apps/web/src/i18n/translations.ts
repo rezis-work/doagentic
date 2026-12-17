@@ -189,6 +189,14 @@ export const translations = {
     pwa_install_android: 'Install do. for a native full-screen mobile experience',
     pwa_install_ios: 'Install do. on iPhone: tap Share → Add to Home Screen',
     install: 'Install',
+
+    // Voice Listening
+    voice_speak: 'Speak',
+    voice_listening: 'Listening… tap to send',
+    voice_transcribing: 'Understanding…',
+    voice_auto_delegate: 'Auto-send',
+    voice_mic_error: 'Allow microphone access to speak to your agent.',
+    voice_nudge_title: 'Steer this card by voice',
   },
 
   ka: {
@@ -379,6 +387,14 @@ export const translations = {
     pwa_install_android: 'დააინსტალირე do. ტელეფონში აპლიკაციის სახით',
     pwa_install_ios: 'iPhone-ზე დასაყენებლად: დააჭირე Share → Add to Home Screen',
     install: 'დაყენება',
+
+    // Voice Listening
+    voice_speak: 'ხმით თქმა',
+    voice_listening: 'გისმენ… შეეხე გასაგზავნად',
+    voice_transcribing: 'ვამუშავებ ხმას…',
+    voice_auto_delegate: 'ავტო-გაგზავნა',
+    voice_mic_error: 'დაუშვი მიკროფონი, რომ აგენტმა მოგისმინოს.',
+    voice_nudge_title: 'დააზუსტე ბარათი ხმით',
   },
 } as const
 

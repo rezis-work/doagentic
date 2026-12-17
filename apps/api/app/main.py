@@ -6,10 +6,11 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
+from openai import AsyncOpenAI
 from sse_starlette.sse import EventSourceResponse
 
 from app.agent.graph import build_agent_graph, resolve_lang, synthesize_mission_dossier
@@ -58,6 +59,7 @@ from app.schemas.models import (
     RotateCodeResponse,
     StageSnapshotResponse,
     TokenWallet,
+    TranscriptionResponse,
     UpdateAutonomyRequest,
     UserDecisionRequest,
     UserProfile,
@@ -1160,6 +1162,68 @@ async def upload_attachment(
         data=data,
         filename=file.filename or "upload.bin",
         content_type=file.content_type or "application/octet-stream",
+    )
+
+
+@app.post("/api/voice/transcribe", response_model=TranscriptionResponse)
+async def transcribe_voice(
+    request: Request,
+    audio: UploadFile = File(...),
+    lang: str | None = Form(default=None),
+    user: UserProfile = Depends(get_current_user),
+) -> TranscriptionResponse:
+    """Universal voice-to-text via OpenAI Whisper supporting Georgian (ka) and English (en) on all mobile/desktop browsers."""
+    effective_lang = _req_lang(request, lang)
+    data = await audio.read()
+    if not data or len(data) < 200:
+        raise HTTPException(
+            status_code=400,
+            detail="ხმა ვერ ჩაიწერა — სცადე თავიდან." if effective_lang == "ka" else "No audio captured — try speaking again.",
+        )
+    if len(data) > 12 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio clip too large (12MB max)")
+
+    ct = (audio.content_type or "audio/webm").split(";")[0].strip().lower()
+    ext_map = {
+        "audio/webm": "webm",
+        "video/webm": "webm",
+        "audio/mp4": "mp4",
+        "audio/m4a": "m4a",
+        "audio/x-m4a": "m4a",
+        "audio/mpeg": "mp3",
+        "audio/ogg": "ogg",
+        "audio/wav": "wav",
+    }
+    ext = ext_map.get(ct, "webm")
+    filename = f"voice.{ext}"
+
+    cfg = get_settings()
+    client = AsyncOpenAI(api_key=cfg.openai_api_key)
+    try:
+        resp = await client.audio.transcriptions.create(
+            model="whisper-1",
+            file=(filename, data, ct),
+            language="ka" if effective_lang == "ka" else "en",
+            prompt=(
+                "ქართული ენა, თბილისი, საქართველოს ბანკი, ტოკენები, შეხვედრა, საჩუქარი."
+                if effective_lang == "ka"
+                else "Personal agent task delegation, reminders, gifts, travel, emails."
+            ),
+        )
+    except Exception as exc:
+        logger.exception("Whisper transcription failed")
+        raise HTTPException(status_code=502, detail=f"Voice transcription failed: {str(exc)[:140]}")
+
+    text = (getattr(resp, "text", "") or "").strip()
+    if text:
+        # Lightweight metering (~150 tokens per short voice note)
+        est_tokens = max(80, min(600, len(data) // 600))
+        wallet = await db.record_token_usage(user.id, None, "voice_transcribe", est_tokens, 0)
+        await event_bus.publish(user.id, "tokens.updated", wallet.model_dump(mode="json"))
+
+    return TranscriptionResponse(
+        text=text,
+        language="ka" if effective_lang == "ka" else "en",
     )
 
 

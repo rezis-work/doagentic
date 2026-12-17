@@ -222,6 +222,17 @@ export const api = {
     })
   },
 
+  transcribeVoice: async (blob: Blob): Promise<{ text: string; language: 'en' | 'ka' }> => {
+    const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm'
+    const form = new FormData()
+    form.append('audio', blob, `voice.${ext}`)
+    form.append('lang', getStoredLang())
+    return request<{ text: string; language: 'en' | 'ka' }>('/api/voice/transcribe', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
   eventsUrl: () => {
     const base = `${API_BASE}/api/events`
     const token = getSessionToken()

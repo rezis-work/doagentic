@@ -3,6 +3,7 @@ import { ArrowUpRight, Eye, Paperclip, Sparkles, X, Zap } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import { api, type AttachmentMeta, type AutonomyLevel } from '../api/client'
 import { useI18n } from '../i18n/LanguageContext'
+import { VoiceRecorderButton } from './VoiceRecorderButton'
 
 interface IntentBarProps {
   onDropIntent: (intent: string, autonomy: AutonomyLevel, attachments: AttachmentMeta[]) => Promise<void>
@@ -16,6 +17,7 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
   const [uploading, setUploading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [dragOver, setDragOver] = useState(false)
+  const [voiceError, setVoiceError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const AUTONOMY_MODES = [
@@ -41,10 +43,11 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
     }
   }
 
-  const submit = async () => {
-    const trimmed = text.trim()
+  const submit = async (overrideText?: string) => {
+    const trimmed = (overrideText ?? text).trim()
     if (!trimmed || submitting) return
     setSubmitting(true)
+    setVoiceError(null)
     try {
       await onDropIntent(trimmed, autonomy, attachments)
       setText('')
@@ -52,6 +55,12 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
     } finally {
       setSubmitting(false)
     }
+  }
+
+  const handleVoiceTranscript = async (spoken: string) => {
+    setVoiceError(null)
+    const combined = text.trim() ? `${text.trim()} ${spoken}` : spoken
+    await submit(combined)
   }
 
   return (
@@ -149,7 +158,17 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <VoiceRecorderButton
+              variant="pill"
+              disabled={submitting}
+              onTranscript={handleVoiceTranscript}
+              onError={(msg) => {
+                setVoiceError(msg)
+                setTimeout(() => setVoiceError(null), 5000)
+              }}
+            />
+
             <input
               ref={fileRef}
               type="file"
@@ -165,7 +184,7 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
               className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-300 transition hover:border-white/20 hover:bg-white/[0.07] disabled:opacity-50"
             >
               <Paperclip className="h-3.5 w-3.5" />
-              <span>{uploading ? t('uploading') : t('attach')}</span>
+              <span className="hidden sm:inline">{uploading ? t('uploading') : t('attach')}</span>
             </button>
 
             <button
@@ -179,6 +198,7 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
             </button>
           </div>
         </div>
+        {voiceError && <p className="mt-2 text-xs text-rose-300">{voiceError}</p>}
       </div>
     </div>
   )

@@ -3,6 +3,7 @@ import { Brain, Clock, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import type { Goal, UserDecision } from '../../api/client'
 import { useI18n } from '../../i18n/LanguageContext'
+import { VoiceRecorderButton } from '../VoiceRecorderButton'
 
 interface DecisionCardShellProps {
   goal: Goal
@@ -135,6 +136,11 @@ export function DecisionCardShell({
                 <SlidersHorizontal className="h-3 w-3" />
                 <span>{t('nudge')}</span>
               </button>
+              <VoiceRecorderButton
+                variant="compact"
+                disabled={busy}
+                onTranscript={(spoken) => onDecide({ action: 'steer', nudge: spoken })}
+              />
             </div>
 
             <div className="flex items-center gap-1.5">

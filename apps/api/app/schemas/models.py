@@ -337,6 +337,11 @@ class HealthResponse(BaseModel):
     crypto_suite: str = "PQ-v1 · ML-DSA-65 (FIPS 204) + scrypt-512 + SHA3-512"
 
 
+class TranscriptionResponse(BaseModel):
+    text: str
+    language: LangCode
+
+
 # ---------- Agent-Native Handshake Auth Models ----------
 
 
