@@ -213,6 +213,12 @@ export const translations = {
     voiceprint_recording: 'Recording… tap to save',
     voiceprint_saving: 'Saving voiceprint…',
     voiceprint_reset: 'Reset',
+    voice_awaken_cta: 'Speak to create & enroll your voice (EN / ქარ)',
+    voice_awaken_listening: 'Listening… say your name & code, tap to create',
+    voice_awaken_creating: 'Awakening agent & learning your voice…',
+    voice_awaken_example: 'e.g. “I’m Rezi, call my agent Atlas, my code is tbilisi 2026”',
+    voice_awaken_or_type: 'or type manually',
+    voice_awaken_enrolled_badge: 'Voiceprint captured & enrolled',
 
     // Agentic Calendar & Push Alerts
     calendar: 'Calendar',
@@ -465,6 +471,12 @@ export const translations = {
     voiceprint_recording: 'იწერება… შეეხე შესანახად',
     voiceprint_saving: 'ინახება…',
     voiceprint_reset: 'წაშლა',
+    voice_awaken_cta: 'შექმენი ხმით და დაიმახსოვრე შენი ხმა (ქარ / EN)',
+    voice_awaken_listening: 'გისმენ… თქვი სახელი და კოდი, შეეხე შესაქმნელად',
+    voice_awaken_creating: 'ვაღვიძებ აგენტს და ვიმახსოვრებ შენს ხმას…',
+    voice_awaken_example: 'მაგ. „მე ვარ რეზი, აგენტს დაარქვი ატლასი, ჩემი კოდია თბილისი 2026“',
+    voice_awaken_or_type: 'ან აკრიფე ხელით',
+    voice_awaken_enrolled_badge: 'შენი ხმის ანაბეჭდი უკვე ჩაწერილია',
 
     // Agentic Calendar & Push Alerts
     calendar: 'კალენდარი',

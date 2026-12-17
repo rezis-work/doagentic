@@ -45,6 +45,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [voiceState, setVoiceState] = useState<'idle' | 'recording' | 'verifying'>('idle')
+  const [voicePurpose, setVoicePurpose] = useState<'login' | 'awaken'>('login')
   const [voiceLevel, setVoiceLevel] = useState(0)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [unknownReply, setUnknownReply] = useState<HandshakeResponse | null>(null)
@@ -114,12 +115,13 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
     }
   }
 
-  const startVoiceLogin = async () => {
+  const startVoiceCapture = async (purpose: 'login' | 'awaken') => {
     if (busy || voiceState !== 'idle') return
     if (!navigator.mediaDevices?.getUserMedia) {
       setErrorMsg(t('voice_mic_error'))
       return
     }
+    setVoicePurpose(purpose)
     setErrorMsg(null)
     setUnknownReply(null)
     setVoiceFeedback(null)
@@ -169,6 +171,17 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
         }
         setVoiceState('verifying')
         try {
+          if (purpose === 'awaken') {
+            const res = await api.voiceAwaken(blob)
+            if (res.detected_language === 'ka' && lang !== 'ka') {
+              setLang('ka')
+            }
+            setSessionToken(res.token)
+            setMinted(res)
+            setUnknownReply(null)
+            setVoiceFeedback(null)
+            return
+          }
           const res = await api.voiceHandshake(blob)
           if (res.detected_language === 'ka' && lang !== 'ka') {
             setLang('ka')
@@ -198,17 +211,17 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
     }
   }
 
-  const stopVoiceLogin = () => {
+  const stopVoiceCapture = () => {
     if (mediaRef.current && mediaRef.current.state !== 'inactive') {
       mediaRef.current.stop()
     }
   }
 
-  const toggleVoiceLogin = () => {
+  const toggleVoiceCapture = (purpose: 'login' | 'awaken') => {
     if (voiceState === 'idle') {
-      void startVoiceLogin()
-    } else if (voiceState === 'recording') {
-      stopVoiceLogin()
+      void startVoiceCapture(purpose)
+    } else if (voiceState === 'recording' && voicePurpose === purpose) {
+      stopVoiceCapture()
     }
   }
 
@@ -302,6 +315,13 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                   </code>
                 </div>
 
+                {minted.user.voice_enrolled && (
+                  <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/12 px-3 py-1 text-[11px] font-medium text-emerald-200">
+                    <AudioLines className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('voice_awaken_enrolled_badge')}</span>
+                  </div>
+                )}
+
                 <p className="mt-3 text-xs leading-relaxed text-zinc-400">{t('gate_minted_note')}</p>
 
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
@@ -341,22 +361,22 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
               <div className="rounded-2xl border border-amber-300/20 bg-[#12151C]/95 p-4 text-center shadow-[0_24px_60px_-30px_rgba(0,0,0,0.95)]">
                 <button
                   type="button"
-                  disabled={busy || voiceState === 'verifying'}
-                  onClick={toggleVoiceLogin}
+                  disabled={busy || voiceState === 'verifying' || (voiceState === 'recording' && voicePurpose !== 'login')}
+                  onClick={() => toggleVoiceCapture('login')}
                   className={`relative flex w-full items-center justify-center gap-3 rounded-xl border px-4 py-3.5 text-xs sm:text-sm font-semibold transition active:scale-[0.99] disabled:opacity-60 ${
-                    voiceState === 'recording'
+                    voiceState === 'recording' && voicePurpose === 'login'
                       ? 'border-emerald-400/70 bg-emerald-400/18 text-emerald-100 shadow-[0_0_32px_-6px_rgba(63,210,155,0.5)]'
-                      : voiceState === 'verifying'
+                      : voiceState === 'verifying' && voicePurpose === 'login'
                         ? 'border-amber-300/50 bg-amber-300/15 text-amber-100'
                         : 'border-amber-300/35 bg-gradient-to-r from-amber-300/15 via-amber-300/10 to-emerald-400/10 text-amber-100 hover:border-amber-300/60 hover:bg-amber-300/20'
                   }`}
                 >
-                  {voiceState === 'verifying' ? (
+                  {voiceState === 'verifying' && voicePurpose === 'login' ? (
                     <>
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-300" />
                       <span>{t('voice_login_verifying')}</span>
                     </>
-                  ) : voiceState === 'recording' ? (
+                  ) : voiceState === 'recording' && voicePurpose === 'login' ? (
                     <>
                       <Square className="h-3.5 w-3.5 shrink-0 fill-current text-emerald-300" />
                       <span className="flex h-4 items-center gap-0.5">
@@ -547,7 +567,64 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                       </button>
                     </div>
 
-                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    {/* Zero-Typing Voice Account Creation + Immediate Voiceprint Enrollment */}
+                    <div className="mt-3.5 rounded-xl border border-emerald-400/25 bg-emerald-400/[0.05] p-3.5">
+                      <button
+                        type="button"
+                        disabled={
+                          busy ||
+                          voiceState === 'verifying' ||
+                          (voiceState === 'recording' && voicePurpose !== 'awaken')
+                        }
+                        onClick={() => toggleVoiceCapture('awaken')}
+                        className={`flex w-full items-center justify-center gap-2.5 rounded-xl border px-3.5 py-3 text-xs font-semibold transition active:scale-[0.99] disabled:opacity-50 ${
+                          voiceState === 'recording' && voicePurpose === 'awaken'
+                            ? 'border-emerald-300 bg-emerald-400/25 text-emerald-50 shadow-[0_0_24px_-4px_rgba(63,210,155,0.5)]'
+                            : voiceState === 'verifying' && voicePurpose === 'awaken'
+                              ? 'border-amber-300/45 bg-amber-300/15 text-amber-100'
+                              : 'border-emerald-400/45 bg-emerald-400/15 text-emerald-100 hover:bg-emerald-400/25'
+                        }`}
+                      >
+                        {voiceState === 'verifying' && voicePurpose === 'awaken' ? (
+                          <>
+                            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-300" />
+                            <span>{t('voice_awaken_creating')}</span>
+                          </>
+                        ) : voiceState === 'recording' && voicePurpose === 'awaken' ? (
+                          <>
+                            <Square className="h-3.5 w-3.5 shrink-0 fill-current text-emerald-200" />
+                            <span className="flex h-4 items-center gap-0.5">
+                              {bars.map((mult, idx) => (
+                                <span
+                                  key={idx}
+                                  style={{
+                                    height: `${Math.max(22, Math.round((0.22 + voiceLevel * mult) * 100))}%`,
+                                  }}
+                                  className="w-0.5 rounded-full bg-emerald-200 transition-all duration-75"
+                                />
+                              ))}
+                            </span>
+                            <span className="truncate">{t('voice_awaken_listening')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Mic className="h-4 w-4 shrink-0 text-emerald-300" />
+                            <span className="truncate">{t('voice_awaken_cta')}</span>
+                          </>
+                        )}
+                      </button>
+                      <p className="mt-2 break-words text-center text-[11px] text-zinc-400">
+                        {t('voice_awaken_example')}
+                      </p>
+                    </div>
+
+                    <div className="my-3.5 flex items-center gap-2 text-[10px] uppercase tracking-widest text-zinc-600">
+                      <span className="h-[1px] flex-1 bg-white/[0.07]" />
+                      <span>{t('voice_awaken_or_type')}</span>
+                      <span className="h-[1px] flex-1 bg-white/[0.07]" />
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
                       <div>
                         <label className="text-[11px] text-zinc-400">{t('gate_call_you')}</label>
                         <input

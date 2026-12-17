@@ -123,6 +123,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/voice-awaken": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Voice Awaken
+         * @description Zero-typing voice onboarding:
+         *     User simply speaks their name, desired agent name, and optional secret code in Georgian or English.
+         *     Backend transcribes via `gpt-4o-transcribe`, extracts their 35-dim speaker voiceprint IMMEDIATELY
+         *     during account creation, mints/claims their PQ secret code, and returns a live ML-DSA-65 session!
+         *     Protected by Redis anti-hammer rate limiting & audio-hash caching.
+         */
+        post: operations["auth_voice_awaken_api_auth_voice_awaken_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/me": {
         parameters: {
             query?: never;
@@ -807,6 +831,17 @@ export interface components {
             agent_code: string;
             /** Agent Reply */
             agent_reply: string;
+            /**
+             * Transcript
+             * @default
+             */
+            transcript: string;
+            /**
+             * Detected Language
+             * @default en
+             * @enum {string}
+             */
+            detected_language: "en" | "ka";
         };
         /** BillingCardPayload */
         BillingCardPayload: {
@@ -871,6 +906,16 @@ export interface components {
         };
         /** Body_auth_enroll_voiceprint_api_auth_voiceprint_enroll_post */
         Body_auth_enroll_voiceprint_api_auth_voiceprint_enroll_post: {
+            /**
+             * Audio
+             * Format: binary
+             */
+            audio: string;
+            /** Lang */
+            lang?: string | null;
+        };
+        /** Body_auth_voice_awaken_api_auth_voice_awaken_post */
+        Body_auth_voice_awaken_api_auth_voice_awaken_post: {
             /**
              * Audio
              * Format: binary
@@ -1970,6 +2015,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AwakenAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwakenAgentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_voice_awaken_api_auth_voice_awaken_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_auth_voice_awaken_api_auth_voice_awaken_post"];
             };
         };
         responses: {

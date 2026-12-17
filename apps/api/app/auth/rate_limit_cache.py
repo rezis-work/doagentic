@@ -169,6 +169,19 @@ class DistributedGuardAndCache:
             return False, retry
         return True, 0
 
+    async def check_voice_awaken(self, ip: str) -> tuple[bool, int]:
+        """Anti-hammer guard for voice account creation (max 5 / 10min, 12 / hour per IP)."""
+        ok, retry = await self.check_lockout(ip)
+        if not ok:
+            return False, retry
+        ok, retry = await self._hit_window(f"rl:vawaken:10m:{ip}", limit=5, window_sec=600)
+        if not ok:
+            return False, retry
+        ok, retry = await self._hit_window(f"rl:vawaken:1h:{ip}", limit=12, window_sec=3600)
+        if not ok:
+            return False, retry
+        return True, 0
+
     async def check_voice_transcribe(self, user_id: str, ip: str) -> tuple[bool, int]:
         ok, retry = await self._hit_window(f"rl:vtx:u:{user_id}", limit=20, window_sec=60)
         if not ok:

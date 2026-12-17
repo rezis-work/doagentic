@@ -135,6 +135,52 @@ Extract every plausible secret access code the speaker said:
         return SpokenAuthExtraction(candidate_codes=[], intent="unlock")
 
 
+class SpokenAwakenExtraction(BaseModel):
+    display_name: str | None = Field(
+        default=None,
+        description="The human user's name if mentioned (e.g. 'Rezi', 'რეზი'). Null if not mentioned.",
+    )
+    agent_name: str | None = Field(
+        default=None,
+        description="Desired name for their personal AI agent if mentioned (e.g. 'Atlas', 'ატლასი', 'Nova'). Null if not mentioned.",
+    )
+    custom_code: str | None = Field(
+        default=None,
+        description=(
+            "Desired secret access code / passphrase if the speaker explicitly provided one "
+            "(normalized with hyphens, digits joined, e.g. 'tbilisi-2026' or 'თბილისი-2026'). Null if they didn't specify a code."
+        ),
+    )
+
+
+async def extract_spoken_awaken_profile(transcript: str, lang: str) -> SpokenAwakenExtraction:
+    """Parse natural Georgian or English speech to awaken a brand-new private agent with zero typing."""
+    cfg = get_settings()
+    if not cfg.openai_api_key or not transcript.strip():
+        return SpokenAwakenExtraction()
+
+    prompt = f"""You are onboarding a brand-new user into `do.` purely by voice.
+The user spoke ({lang}): "{transcript}"
+
+Extract:
+1. `display_name`: the user's own name if they introduced themselves ("I'm Rezi", "My name is Nino", "მე ვარ რეზი", "ჩემი სახელია ნინო"). Keep it in the script they used.
+2. `agent_name`: what they want to name their AI agent if mentioned ("call my agent Nova", "აგენტს დაარქვი ატლასი"). Leave null if not mentioned.
+3. `custom_code`: the secret code/passphrase if they specified one ("my code is ...", "ჩემი კოდია ...", "secret code ..."). Convert spoken spaces to hyphens and spoken numbers to digits (e.g. "თბილისი ორი ათას ოცდაექვსი" -> "თბილისი-2026", "amber wolf 42" -> "amber-wolf-42"). Leave null if they did not specify a code.
+
+Do not invent values that weren't spoken."""
+
+    try:
+        llm = ChatOpenAI(
+            model=cfg.openai_model,
+            api_key=cfg.openai_api_key,
+            temperature=0.0,
+        ).with_structured_output(SpokenAwakenExtraction)
+        return await llm.ainvoke(prompt)
+    except Exception as exc:
+        logger.warning("Spoken awaken extraction failed: %s", exc)
+        return SpokenAwakenExtraction()
+
+
 async def ai_decide_voice_login(
     *,
     code_verified: bool,

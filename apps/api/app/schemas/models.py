@@ -404,6 +404,8 @@ class AwakenAgentResponse(BaseModel):
     user: UserProfile
     agent_code: str
     agent_reply: str
+    transcript: str = ""
+    detected_language: LangCode = "en"
 
 
 class RotateCodeRequest(BaseModel):

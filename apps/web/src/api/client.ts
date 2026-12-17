@@ -152,6 +152,17 @@ export const api = {
       }),
     }),
 
+  voiceAwaken: async (blob: Blob): Promise<AwakenAgentResponse> => {
+    const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm'
+    const form = new FormData()
+    form.append('audio', blob, `voice-awaken.${ext}`)
+    form.append('lang', getStoredLang())
+    return request<AwakenAgentResponse>('/api/auth/voice-awaken', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
   me: () => request<UserProfile>('/api/auth/me'),
 
   rotateCode: (custom_code?: string) =>

@@ -46,6 +46,7 @@ from app.events.bus import event_bus
 from app.push.webpush import push_service
 from app.voice.transcribe import (
     ai_decide_voice_login,
+    extract_spoken_awaken_profile,
     extract_spoken_code_candidates,
     transcribe_audio_bilingual,
 )
@@ -737,6 +738,166 @@ async def auth_awaken(payload: AwakenAgentRequest, request: Request) -> AwakenAg
             if is_ka
             else f"{agent_name} is awake and protected with post-quantum cryptography (ML-DSA-65 + SHA3-512). Keep this code to unlock your stage anytime."
         ),
+        detected_language="ka" if is_ka else "en",
+    )
+
+
+@app.post("/api/auth/voice-awaken", response_model=AwakenAgentResponse)
+async def auth_voice_awaken(
+    request: Request,
+    audio: UploadFile = File(...),
+    lang: str | None = Form(default=None),
+) -> AwakenAgentResponse:
+    """
+    Zero-typing voice onboarding:
+    User simply speaks their name, desired agent name, and optional secret code in Georgian or English.
+    Backend transcribes via `gpt-4o-transcribe`, extracts their 35-dim speaker voiceprint IMMEDIATELY
+    during account creation, mints/claims their PQ secret code, and returns a live ML-DSA-65 session!
+    Protected by Redis anti-hammer rate limiting & audio-hash caching.
+    """
+    hint_lang = _req_lang(request, lang)
+    is_ka_hint = hint_lang == "ka"
+    ip = _client_ip(request)
+
+    allowed, retry_after = await guard_cache.check_voice_awaken(ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"ძალიან ბევრი ახალი აგენტი შეიქმნა — სცადე {retry_after} წამში."
+                if is_ka_hint
+                else f"Too many voice account creations — try again in {retry_after}s."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    data = await audio.read()
+    if not data or len(data) < 400:
+        raise HTTPException(
+            status_code=400,
+            detail="ხმა ვერ ჩაიწერა — ისაუბრე 2-3 წამი." if is_ka_hint else "No voice audio captured — speak for 2–3 seconds.",
+        )
+    if len(data) > 4 * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail="ხმოვანი ჩანაწერი ძალიან დიდია (მაქს. 4MB)." if is_ka_hint else "Voice clip too large (4MB max).",
+        )
+
+    # Audio-hash cache prevents double-tap duplicate OpenAI transcription calls
+    audio_cache_key = f"vawaken:aud:{hint_lang}:{sha3_key(data)}"
+    cached_audio = await guard_cache.cache_get(audio_cache_key)
+    if cached_audio is not None:
+        transcript = str(cached_audio.get("transcript") or "")
+        detected_lang = "ka" if cached_audio.get("detected_lang") == "ka" else "en"
+        vp_vector = cached_audio.get("voiceprint")
+        voiced_sec = float(cached_audio.get("voiced_sec") or 0.0)
+    else:
+        try:
+            tx_task = transcribe_audio_bilingual(
+                data,
+                audio.content_type or "audio/webm",
+                hint_lang=hint_lang,
+                context="auth",
+            )
+            vp_task = asyncio.to_thread(extract_voiceprint, data)
+            (transcript, detected_lang), vp_res = await asyncio.gather(tx_task, vp_task)
+            vp_vector = vp_res.vector
+            voiced_sec = vp_res.voiced_sec
+        except Exception as exc:
+            logger.exception("Voice awaken processing failed")
+            raise HTTPException(
+                status_code=502,
+                detail="ხმის დამუშავება ვერ მოხერხდა — სცადე თავიდან."
+                if is_ka_hint
+                else f"Voice onboarding failed: {str(exc)[:120]}",
+            )
+        await guard_cache.cache_set(
+            audio_cache_key,
+            {
+                "transcript": transcript,
+                "detected_lang": detected_lang,
+                "voiceprint": vp_vector,
+                "voiced_sec": voiced_sec,
+            },
+            ttl_sec=600,
+        )
+
+    resp_lang = "ka" if (detected_lang == "ka" or is_ka_hint) else "en"
+    is_ka = resp_lang == "ka"
+
+    if not transcript or len(transcript.strip()) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="ხმა მკაფიოდ ვერ გავიგე — თქვი შენი სახელი და სასურველი კოდი."
+            if is_ka
+            else "I couldn't hear you clearly — say your name and (optionally) your secret code.",
+        )
+
+    profile = await extract_spoken_awaken_profile(transcript, resp_lang)
+    display_name = (profile.display_name or "").strip()[:60] or ("დირექტორი" if is_ka else "Director")
+    agent_name = (profile.agent_name or "").strip()[:40] or "Atlas"
+
+    if profile.custom_code and len(normalize_agent_code(profile.custom_code)) >= 6:
+        agent_code = normalize_agent_code(profile.custom_code)
+    else:
+        agent_code = generate_agent_code()
+
+    lookup = code_lookup_digest(agent_code)
+    existing = await db.get_user_record_by_code_lookup(lookup)
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"კოდი „{agent_code}“ უკვე დაკავებულია — სცადე სხვა ფრაზა ან ციფრი დაამატე."
+                if is_ka
+                else f"The code “{agent_code}” is already claimed — try adding a number or saying another phrase."
+            ),
+        )
+
+    user = await db.create_user(
+        display_name=display_name,
+        agent_name=agent_name,
+        code_lookup=lookup,
+        code_hash=hash_agent_code(agent_code),
+    )
+
+    # Enroll their speaker voiceprint RIGHT AWAY during account creation!
+    samples_count = 0
+    if vp_vector and voiced_sec >= 0.35:
+        samples_count = await db.add_user_voiceprint_sample(user.id, vp_vector)
+        user = UserProfile(
+            id=user.id,
+            display_name=user.display_name,
+            agent_name=user.agent_name,
+            crypto_suite=PQ_SUITE_LABEL,
+            voice_enrolled=samples_count > 0,
+            voice_samples=samples_count,
+            created_at=user.created_at,
+        )
+
+    raw_token = await _issue_pq_session(user.id)
+    await guard_cache.record_auth_success(ip)
+
+    if samples_count > 0:
+        reply = (
+            f"გამარჯობა, {display_name}! {agent_name} გაღვიძებულია და შენი ხმის ანაბეჭდი უკვე დამახსოვრებულია (PQ-დაცული)."
+            if is_ka
+            else f"Welcome, {display_name}! {agent_name} is awake and your speaker voiceprint is already enrolled (PQ-protected)."
+        )
+    else:
+        reply = (
+            f"გამარჯობა, {display_name}! {agent_name} გაღვიძებულია (PQ-დაცული). შეინახე ეს კოდი სცენის გასახსნელად."
+            if is_ka
+            else f"Welcome, {display_name}! {agent_name} is awake (PQ-protected). Keep this code to unlock your stage anytime."
+        )
+
+    return AwakenAgentResponse(
+        token=raw_token,
+        user=user,
+        agent_code=agent_code,
+        agent_reply=reply,
+        transcript=transcript,
+        detected_language="ka" if is_ka else "en",
     )
 
 
