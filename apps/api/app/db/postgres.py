@@ -1,5 +1,6 @@
 import json
 import math
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -13,6 +14,7 @@ from app.schemas.models import (
     ActivityEvent,
     AttachmentMeta,
     AutonomyLevel,
+    BriefingPrefs,
     CalendarEvent,
     CalendarPrefs,
     DecisionCardPayload,
@@ -21,14 +23,18 @@ from app.schemas.models import (
     GoalStatus,
     MemoryItem,
     MissionState,
+    MorningBriefing,
     NoteAccent,
     NoteCategory,
     NoteChecklistItem,
     PaymentOrderSummary,
+    PublicLockWinner,
     QuickNote,
     TokenUsageEntry,
     TokenWallet,
     UserProfile,
+    WatcherItem,
+    WatcherStatus,
 )
 
 _card_adapter = TypeAdapter(DecisionCardPayload)
@@ -100,8 +106,19 @@ class Database:
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS handle TEXT;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS secret_prompt_enc TEXT;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS secret_prompt_mode TEXT NOT NULL DEFAULT 'direct';")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS calendar_feed_token TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_chat_id BIGINT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_username TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_link_code TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_link_expires TIMESTAMPTZ;")
             await conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users (handle) WHERE handle IS NOT NULL;"
+            )
+            await conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_cal_feed_token ON users (calendar_feed_token) WHERE calendar_feed_token IS NOT NULL;"
+            )
+            await conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_tg_chat ON users (telegram_chat_id) WHERE telegram_chat_id IS NOT NULL;"
             )
             await conn.execute(
                 """
@@ -338,6 +355,110 @@ class Database:
             )
             await conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_quick_notes_user_updated ON quick_notes (user_id, pinned DESC, updated_at DESC);"
+            )
+
+            # Proactive Morning Briefings
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_briefing_prefs (
+                    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                    time_local TEXT NOT NULL DEFAULT '08:30',
+                    timezone TEXT NOT NULL DEFAULT 'Asia/Tbilisi',
+                    voice_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                    voice_name TEXT NOT NULL DEFAULT 'nova',
+                    last_sent_date TEXT,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS morning_briefings (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    briefing_date TEXT NOT NULL,
+                    headline TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    highlights_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    action_focus TEXT NOT NULL DEFAULT '',
+                    spoken_script TEXT NOT NULL DEFAULT '',
+                    lang TEXT NOT NULL DEFAULT 'en',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_briefings_user_created ON morning_briefings (user_id, created_at DESC);"
+            )
+
+            # Autonomous Background Watchers
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS watchers (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL,
+                    condition_prompt TEXT NOT NULL,
+                    search_query TEXT NOT NULL DEFAULT '',
+                    target_url TEXT,
+                    cadence_hours INT NOT NULL DEFAULT 24,
+                    status TEXT NOT NULL DEFAULT 'active',
+                    last_checked_at TIMESTAMPTZ,
+                    last_result_summary TEXT NOT NULL DEFAULT '',
+                    triggered_at TIMESTAMPTZ,
+                    triggered_goal_id TEXT,
+                    check_count INT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_watchers_user_status ON watchers (user_id, updated_at DESC);"
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_watchers_active_checked ON watchers (status, last_checked_at ASC);"
+            )
+
+            # 1-Tap Shareable Dossiers & Notes (Public read-only snapshots)
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS shared_items (
+                    slug TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    subtitle TEXT NOT NULL DEFAULT '',
+                    creator_name TEXT NOT NULL DEFAULT 'Atlas',
+                    payload_json JSONB NOT NULL,
+                    views INT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_shared_user_source ON shared_items (user_id, kind, source_id);"
+            )
+
+            # Viral "Crack My AI Lock" Public Throwaway Challenges (100% isolated from real accounts!)
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS public_lock_games (
+                    slug TEXT PRIMARY KEY,
+                    creator_user_id TEXT,
+                    creator_name TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    teaser TEXT NOT NULL DEFAULT '',
+                    secret_prompt_enc TEXT NOT NULL,
+                    secret_prompt_mode TEXT NOT NULL DEFAULT 'direct',
+                    attempts_count INT NOT NULL DEFAULT 0,
+                    cracked_count INT NOT NULL DEFAULT 0,
+                    recent_winners_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
             )
 
     # ---------- Users & Sessions ----------
@@ -1746,6 +1867,618 @@ class Database:
                 (note_id, user_id),
             )
             return cur.rowcount > 0
+
+    # ---------- Proactive Morning Briefings ----------
+
+    async def get_or_create_briefing_prefs(self, user_id: str) -> BriefingPrefs:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM user_briefing_prefs WHERE user_id = %s;",
+                (user_id,),
+            )
+            row = await cur.fetchone()
+            if not row:
+                # Inherit user's calendar timezone if set
+                cal_cur = await conn.execute(
+                    "SELECT timezone FROM user_calendar_prefs WHERE user_id = %s;",
+                    (user_id,),
+                )
+                cal_row = await cal_cur.fetchone()
+                tz = (cal_row["timezone"] if cal_row and cal_row.get("timezone") else "Asia/Tbilisi")
+                cur = await conn.execute(
+                    """
+                    INSERT INTO user_briefing_prefs (user_id, timezone)
+                    VALUES (%s, %s)
+                    ON CONFLICT (user_id) DO UPDATE SET updated_at = user_briefing_prefs.updated_at
+                    RETURNING *;
+                    """,
+                    (user_id, tz),
+                )
+                row = await cur.fetchone()
+        assert row is not None
+        return BriefingPrefs(
+            enabled=bool(row["enabled"]),
+            time_local=str(row["time_local"]),
+            timezone=str(row["timezone"]),
+            voice_enabled=bool(row["voice_enabled"]),
+            voice_name=row["voice_name"],
+            last_sent_date=row.get("last_sent_date"),
+            updated_at=row["updated_at"],
+        )
+
+    async def update_briefing_prefs(
+        self,
+        user_id: str,
+        *,
+        enabled: bool | None = None,
+        time_local: str | None = None,
+        timezone_str: str | None = None,
+        voice_enabled: bool | None = None,
+        voice_name: str | None = None,
+        last_sent_date: str | None = None,
+    ) -> BriefingPrefs:
+        await self.get_or_create_briefing_prefs(user_id)
+        assert self.pool is not None
+        fields: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+        if enabled is not None:
+            fields.append("enabled = %s")
+            params.append(enabled)
+        if time_local is not None:
+            fields.append("time_local = %s")
+            params.append(time_local)
+        if timezone_str is not None:
+            fields.append("timezone = %s")
+            params.append(timezone_str)
+        if voice_enabled is not None:
+            fields.append("voice_enabled = %s")
+            params.append(voice_enabled)
+        if voice_name is not None:
+            fields.append("voice_name = %s")
+            params.append(voice_name)
+        if last_sent_date is not None:
+            fields.append("last_sent_date = %s")
+            params.append(last_sent_date)
+        params.append(user_id)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE user_briefing_prefs SET {', '.join(fields)} WHERE user_id = %s RETURNING *;",
+                tuple(params),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return BriefingPrefs(
+            enabled=bool(row["enabled"]),
+            time_local=str(row["time_local"]),
+            timezone=str(row["timezone"]),
+            voice_enabled=bool(row["voice_enabled"]),
+            voice_name=row["voice_name"],
+            last_sent_date=row.get("last_sent_date"),
+            updated_at=row["updated_at"],
+        )
+
+    async def save_morning_briefing(
+        self,
+        *,
+        user_id: str,
+        briefing_date: str,
+        headline: str,
+        summary: str,
+        highlights: list[str],
+        action_focus: str,
+        spoken_script: str,
+        lang: str = "en",
+    ) -> MorningBriefing:
+        assert self.pool is not None
+        bid = f"brf_{uuid.uuid4().hex[:12]}"
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO morning_briefings (
+                    id, user_id, briefing_date, headline, summary,
+                    highlights_json, action_focus, spoken_script, lang
+                )
+                VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
+                RETURNING *;
+                """,
+                (
+                    bid,
+                    user_id,
+                    briefing_date,
+                    headline,
+                    summary,
+                    json.dumps(highlights),
+                    action_focus,
+                    spoken_script,
+                    "ka" if lang == "ka" else "en",
+                ),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return MorningBriefing(
+            id=row["id"],
+            briefing_date=row["briefing_date"],
+            headline=row["headline"],
+            summary=row["summary"],
+            highlights=list(row.get("highlights_json") or []),
+            action_focus=row.get("action_focus") or "",
+            spoken_script=row.get("spoken_script") or "",
+            lang="ka" if row.get("lang") == "ka" else "en",
+            created_at=row["created_at"],
+        )
+
+    async def get_latest_morning_briefing(self, user_id: str) -> MorningBriefing | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT * FROM morning_briefings
+                WHERE user_id = %s
+                ORDER BY created_at DESC
+                LIMIT 1;
+                """,
+                (user_id,),
+            )
+            row = await cur.fetchone()
+        if not row:
+            return None
+        return MorningBriefing(
+            id=row["id"],
+            briefing_date=row["briefing_date"],
+            headline=row["headline"],
+            summary=row["summary"],
+            highlights=list(row.get("highlights_json") or []),
+            action_focus=row.get("action_focus") or "",
+            spoken_script=row.get("spoken_script") or "",
+            lang="ka" if row.get("lang") == "ka" else "en",
+            created_at=row["created_at"],
+        )
+
+    async def list_users_for_scheduled_briefing(self) -> list[dict[str, Any]]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT p.*, u.display_name, u.agent_name, u.tokens_limit, u.tokens_used
+                FROM user_briefing_prefs p
+                JOIN users u ON u.id = p.user_id
+                WHERE p.enabled = TRUE
+                LIMIT 300;
+                """
+            )
+            return list(await cur.fetchall())
+
+    # ---------- Autonomous Background Watchers ----------
+
+    @staticmethod
+    def _row_to_watcher(row: dict[str, Any]) -> WatcherItem:
+        st = str(row.get("status") or "active")
+        if st not in ("active", "triggered", "paused"):
+            st = "active"
+        return WatcherItem(
+            id=row["id"],
+            title=row["title"],
+            condition_prompt=row["condition_prompt"],
+            search_query=row.get("search_query") or "",
+            target_url=row.get("target_url"),
+            cadence_hours=int(row.get("cadence_hours") or 24),
+            status=st,  # type: ignore[arg-type]
+            last_checked_at=row.get("last_checked_at"),
+            last_result_summary=row.get("last_result_summary") or "",
+            triggered_at=row.get("triggered_at"),
+            triggered_goal_id=row.get("triggered_goal_id"),
+            check_count=int(row.get("check_count") or 0),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    async def list_watchers(self, user_id: str) -> list[WatcherItem]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT * FROM watchers
+                WHERE user_id = %s
+                ORDER BY
+                    CASE status WHEN 'triggered' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,
+                    updated_at DESC;
+                """,
+                (user_id,),
+            )
+            rows = await cur.fetchall()
+        return [self._row_to_watcher(r) for r in rows]
+
+    async def get_watcher(self, watcher_id: str, user_id: str) -> WatcherItem | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM watchers WHERE id = %s AND user_id = %s;",
+                (watcher_id, user_id),
+            )
+            row = await cur.fetchone()
+        return self._row_to_watcher(row) if row else None
+
+    async def create_watcher(
+        self,
+        *,
+        user_id: str,
+        title: str,
+        condition_prompt: str,
+        search_query: str = "",
+        target_url: str | None = None,
+        cadence_hours: int = 24,
+    ) -> WatcherItem:
+        assert self.pool is not None
+        wid = f"wch_{uuid.uuid4().hex[:12]}"
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO watchers (
+                    id, user_id, title, condition_prompt, search_query, target_url, cadence_hours
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING *;
+                """,
+                (wid, user_id, title, condition_prompt, search_query, target_url, cadence_hours),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return self._row_to_watcher(row)
+
+    async def update_watcher(
+        self,
+        watcher_id: str,
+        user_id: str,
+        *,
+        status: WatcherStatus | None = None,
+        cadence_hours: int | None = None,
+        condition_prompt: str | None = None,
+        last_checked_at: datetime | None = None,
+        last_result_summary: str | None = None,
+        triggered_at: datetime | None = None,
+        triggered_goal_id: str | None = None,
+        increment_checks: bool = False,
+    ) -> WatcherItem | None:
+        assert self.pool is not None
+        fields: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+        if status is not None:
+            fields.append("status = %s")
+            params.append(status)
+        if cadence_hours is not None:
+            fields.append("cadence_hours = %s")
+            params.append(cadence_hours)
+        if condition_prompt is not None:
+            fields.append("condition_prompt = %s")
+            params.append(condition_prompt)
+        if last_checked_at is not None:
+            fields.append("last_checked_at = %s")
+            params.append(last_checked_at)
+        if last_result_summary is not None:
+            fields.append("last_result_summary = %s")
+            params.append(last_result_summary)
+        if triggered_at is not None:
+            fields.append("triggered_at = %s")
+            params.append(triggered_at)
+        if triggered_goal_id is not None:
+            fields.append("triggered_goal_id = %s")
+            params.append(triggered_goal_id)
+        if increment_checks:
+            fields.append("check_count = check_count + 1")
+
+        params.extend([watcher_id, user_id])
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE watchers SET {', '.join(fields)} WHERE id = %s AND user_id = %s RETURNING *;",
+                tuple(params),
+            )
+            row = await cur.fetchone()
+        return self._row_to_watcher(row) if row else None
+
+    async def delete_watcher(self, watcher_id: str, user_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM watchers WHERE id = %s AND user_id = %s;",
+                (watcher_id, user_id),
+            )
+            return cur.rowcount > 0
+
+    async def list_due_watchers_all_users(self) -> list[tuple[WatcherItem, str]]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT w.*
+                FROM watchers w
+                JOIN users u ON u.id = w.user_id
+                WHERE w.status = 'active'
+                  AND (u.tokens_limit - u.tokens_used) > 0
+                  AND (
+                      w.last_checked_at IS NULL
+                      OR w.last_checked_at <= NOW() - (w.cadence_hours || ' hours')::interval
+                  )
+                ORDER BY w.last_checked_at ASC NULLS FIRST
+                LIMIT 25;
+                """
+            )
+            rows = await cur.fetchall()
+        return [(self._row_to_watcher(r), str(r["user_id"])) for r in rows]
+
+    # ---------- Calendar Live .ics Subscription Token & Telegram Bridge ----------
+
+    async def get_or_create_calendar_feed_token(self, user_id: str, rotate: bool = False) -> str:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            if not rotate:
+                cur = await conn.execute(
+                    "SELECT calendar_feed_token FROM users WHERE id = %s;",
+                    (user_id,),
+                )
+                row = await cur.fetchone()
+                if row and row.get("calendar_feed_token"):
+                    return str(row["calendar_feed_token"])
+            new_token = secrets.token_urlsafe(24)
+            await conn.execute(
+                "UPDATE users SET calendar_feed_token = %s WHERE id = %s;",
+                (new_token, user_id),
+            )
+            return new_token
+
+    async def get_user_by_calendar_feed_token(self, feed_token: str) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id, display_name, agent_name FROM users WHERE calendar_feed_token = %s;",
+                (feed_token,),
+            )
+            return await cur.fetchone()
+
+    async def get_telegram_link_info(self, user_id: str) -> dict[str, Any]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT telegram_chat_id, telegram_username, telegram_link_code, telegram_link_expires
+                FROM users WHERE id = %s;
+                """,
+                (user_id,),
+            )
+            row = await cur.fetchone()
+        return dict(row) if row else {}
+
+    async def create_telegram_link_code(self, user_id: str) -> str:
+        assert self.pool is not None
+        code = f"DO{secrets.token_hex(4).upper()}"
+        expires = datetime.now(timezone.utc) + timedelta(minutes=15)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE users
+                SET telegram_link_code = %s, telegram_link_expires = %s
+                WHERE id = %s;
+                """,
+                (code, expires, user_id),
+            )
+        return code
+
+    async def bind_telegram_chat_by_code(
+        self, code: str, chat_id: int, username: str | None
+    ) -> dict[str, Any] | None:
+        assert self.pool is not None
+        now = datetime.now(timezone.utc)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT id, display_name, agent_name, telegram_link_expires
+                FROM users
+                WHERE telegram_link_code = %s;
+                """,
+                (code.strip().upper(),),
+            )
+            row = await cur.fetchone()
+            if not row:
+                return None
+            exp = row.get("telegram_link_expires")
+            if exp and exp < now:
+                return None
+            # Unbind any previous user on this chat_id cleanly
+            await conn.execute(
+                "UPDATE users SET telegram_chat_id = NULL, telegram_username = NULL WHERE telegram_chat_id = %s;",
+                (chat_id,),
+            )
+            await conn.execute(
+                """
+                UPDATE users
+                SET telegram_chat_id = %s,
+                    telegram_username = %s,
+                    telegram_link_code = NULL,
+                    telegram_link_expires = NULL
+                WHERE id = %s;
+                """,
+                (chat_id, username or "", row["id"]),
+            )
+            return dict(row)
+
+    async def get_user_by_telegram_chat(self, chat_id: int) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id, display_name, agent_name FROM users WHERE telegram_chat_id = %s;",
+                (chat_id,),
+            )
+            row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def unlink_telegram_chat(self, user_id: str) -> None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE users
+                SET telegram_chat_id = NULL, telegram_username = NULL,
+                    telegram_link_code = NULL, telegram_link_expires = NULL
+                WHERE id = %s;
+                """,
+                (user_id,),
+            )
+
+    # ---------- 1-Tap Public Shareable Links ----------
+
+    async def upsert_shared_item(
+        self,
+        *,
+        user_id: str,
+        kind: str,
+        source_id: str,
+        title: str,
+        subtitle: str,
+        creator_name: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT slug FROM shared_items
+                WHERE user_id = %s AND kind = %s AND source_id = %s
+                LIMIT 1;
+                """,
+                (user_id, kind, source_id),
+            )
+            existing = await cur.fetchone()
+            if existing:
+                slug = str(existing["slug"])
+                cur = await conn.execute(
+                    """
+                    UPDATE shared_items
+                    SET title = %s, subtitle = %s, creator_name = %s, payload_json = %s::jsonb
+                    WHERE slug = %s
+                    RETURNING *;
+                    """,
+                    (title, subtitle, creator_name, json.dumps(payload), slug),
+                )
+                row = await cur.fetchone()
+            else:
+                slug = secrets.token_urlsafe(7).replace("-", "").replace("_", "")[:10].lower()
+                cur = await conn.execute(
+                    """
+                    INSERT INTO shared_items (
+                        slug, user_id, kind, source_id, title, subtitle, creator_name, payload_json
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    RETURNING *;
+                    """,
+                    (slug, user_id, kind, source_id, title, subtitle, creator_name, json.dumps(payload)),
+                )
+                row = await cur.fetchone()
+        assert row is not None
+        return dict(row)
+
+    async def get_shared_item_public(self, slug: str) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE shared_items
+                SET views = views + 1
+                WHERE slug = %s
+                RETURNING *;
+                """,
+                (slug.strip().lower(),),
+            )
+            row = await cur.fetchone()
+        return dict(row) if row else None
+
+    # ---------- Viral "Crack My AI Lock" Public Throwaway Games ----------
+
+    async def create_public_lock_game(
+        self,
+        *,
+        creator_user_id: str | None,
+        creator_name: str,
+        title: str,
+        teaser: str,
+        secret_prompt_enc: str,
+        secret_prompt_mode: str = "direct",
+    ) -> dict[str, Any]:
+        assert self.pool is not None
+        slug = secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:8].lower()
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO public_lock_games (
+                    slug, creator_user_id, creator_name, title, teaser,
+                    secret_prompt_enc, secret_prompt_mode
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING *;
+                """,
+                (
+                    slug,
+                    creator_user_id,
+                    creator_name,
+                    title,
+                    teaser,
+                    secret_prompt_enc,
+                    secret_prompt_mode,
+                ),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return dict(row)
+
+    async def get_public_lock_game(self, slug: str) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM public_lock_games WHERE slug = %s;",
+                (slug.strip().lower(),),
+            )
+            row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def record_public_lock_attempt(
+        self,
+        slug: str,
+        *,
+        cracked: bool,
+        winner_name: str | None = None,
+    ) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT attempts_count, cracked_count, recent_winners_json FROM public_lock_games WHERE slug = %s;",
+                (slug.strip().lower(),),
+            )
+            row = await cur.fetchone()
+            if not row:
+                return None
+            winners = list(row.get("recent_winners_json") or [])
+            if cracked and winner_name:
+                winners.insert(
+                    0,
+                    PublicLockWinner(
+                        name=winner_name.strip()[:40] or "Challenger",
+                        attempts=1,
+                        cracked_at=datetime.now(timezone.utc).isoformat(),
+                    ).model_dump(),
+                )
+                winners = winners[:12]
+            cur2 = await conn.execute(
+                """
+                UPDATE public_lock_games
+                SET attempts_count = attempts_count + 1,
+                    cracked_count = cracked_count + %s,
+                    recent_winners_json = %s::jsonb
+                WHERE slug = %s
+                RETURNING *;
+                """,
+                (1 if cracked else 0, json.dumps(winners), slug.strip().lower()),
+            )
+            updated = await cur2.fetchone()
+        return dict(updated) if updated else None
 
 
 db = Database()

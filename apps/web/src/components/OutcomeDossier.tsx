@@ -6,13 +6,15 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Share2,
   Sparkles,
   Trash2,
 } from 'lucide-react'
 import { motion } from 'motion/react'
-import type { AutonomyLevel, FollowUpSuggestion, Goal } from '../api/client'
+import { api, type AutonomyLevel, type FollowUpSuggestion, type Goal } from '../api/client'
 import { useI18n } from '../i18n/LanguageContext'
 import { ActionButtonBar } from './ActionButtonBar'
+import { SpeakButton } from './SpeakButton'
 
 interface OutcomeDossierProps {
   goal: Goal
@@ -24,7 +26,22 @@ interface OutcomeDossierProps {
 export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDossierProps) {
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [shareCopied, setShareCopied] = useState(false)
   const art = goal.artifact
+
+  const handleShare = async () => {
+    if (sharing) return
+    setSharing(true)
+    try {
+      const res = await api.createShare('dossier', goal.id)
+      await navigator.clipboard.writeText(res.share_url).catch(() => {})
+      setShareCopied(true)
+      setTimeout(() => setShareCopied(false), 2600)
+    } finally {
+      setSharing(false)
+    }
+  }
 
   const copyDraft = async (text: string) => {
     try {
@@ -63,7 +80,24 @@ export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDo
             <span>{t('back_to_stage')}</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <SpeakButton
+              text={`${art?.outcome_title || goal.title}. ${art?.summary || ''} ${(art?.highlights || []).slice(0, 4).join('. ')}`}
+              compact
+            />
+            <button
+              type="button"
+              disabled={sharing}
+              onClick={() => void handleShare()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-amber-300/40 hover:text-amber-100 disabled:opacity-50"
+            >
+              {shareCopied ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5 text-amber-300" />
+              )}
+              <span>{shareCopied ? t('share_copied') : t('share_btn')}</span>
+            </button>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-medium text-emerald-200">
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
               {t('outcome_dossier')}

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
@@ -50,18 +50,28 @@ from app.auth.voiceprint import (
 from app.billing.bog import bog_client
 from app.billing.plans import TOKEN_PACKS, is_billing_intent, pack_to_dict
 from app.calendar.agent import maybe_auto_schedule_from_goal, run_calendar_agent_command
+from app.calendar.ics_feed import build_ics_feed
 from app.calendar.scheduler import calendar_reminder_loop
 from app.config import get_settings
 from app.db.postgres import db
 from app.events.bus import event_bus
+from app.integrations.telegram import handle_telegram_update, telegram_webhook_secret
 from app.notes.beautifier import beautify_quick_note
+from app.proactive.engine import (
+    check_watcher_live,
+    generate_morning_briefing,
+    plan_watcher,
+    proactive_background_loop,
+)
 from app.push.webpush import push_service
+from app.vision.snap import analyze_snap_image
 from app.voice.transcribe import (
     ai_decide_voice_login,
     extract_spoken_awaken_profile,
     extract_spoken_code_candidates,
     transcribe_audio_bilingual,
 )
+from app.voice.tts import synthesize_speech_mp3
 from app.schemas.models import (
     ActionButton,
     AgenticCheckoutRequest,
@@ -74,19 +84,28 @@ from app.schemas.models import (
     BillingPackOption,
     BogSandboxCompleteRequest,
     BogSandboxCompleteResponse,
+    BriefingPrefs,
+    BriefingSnapshotResponse,
     CalendarAgentCommandRequest,
     CalendarAgentCommandResponse,
     CalendarEvent,
+    CalendarFeedUrlResponse,
     CalendarPrefs,
     CalendarSnapshotResponse,
     CreateGoalRequest,
     CreateNoteRequest,
+    CreatePublicLockRequest,
+    CreatePublicLockResponse,
+    CreateShareRequest,
+    CreateShareResponse,
+    CreateWatcherRequest,
     FinalArtifact,
     FollowUpSuggestion,
     GoalResponse,
     HandshakeRequest,
     HandshakeResponse,
     HealthResponse,
+    MorningBriefing,
     NotesListResponse,
     PaymentOrderSummary,
     PromptKnockRequest,
@@ -94,6 +113,11 @@ from app.schemas.models import (
     PromptRegisterRequest,
     PromptVerifyRequest,
     PromptVerifyResponse,
+    PublicLockAttemptRequest,
+    PublicLockAttemptResponse,
+    PublicLockInfoResponse,
+    PublicLockWinner,
+    PublicShareResponse,
     PushStatusResponse,
     PushSubscribeRequest,
     PushTestResponse,
@@ -101,19 +125,28 @@ from app.schemas.models import (
     QuickNote,
     RotateCodeRequest,
     RotateCodeResponse,
+    SnapResultResponse,
+    SpeakRequest,
     StageSnapshotResponse,
+    TelegramLinkCodeResponse,
+    TelegramStatusResponse,
     TokenWallet,
     TranscriptionResponse,
     UpdateAutonomyRequest,
+    UpdateBriefingPrefsRequest,
     UpdateCalendarEventRequest,
     UpdateCalendarPrefsRequest,
     UpdateNoteRequest,
     UpdateSecretPromptRequest,
     UpdateSecretPromptResponse,
+    UpdateWatcherRequest,
     UserDecisionRequest,
     UserProfile,
     VoiceEnrollResponse,
     VoiceHandshakeResponse,
+    WatcherCheckResponse,
+    WatcherItem,
+    WatchersListResponse,
 )
 from app.storage.tigris import StorageService
 
@@ -284,6 +317,8 @@ async def lifespan(_app: FastAPI):
 
     scheduler_stop = asyncio.Event()
     scheduler_task = asyncio.create_task(calendar_reminder_loop(scheduler_stop))
+    proactive_stop = asyncio.Event()
+    proactive_task = asyncio.create_task(proactive_background_loop(proactive_stop))
 
     # Auto-recover any user-scoped goals interrupted mid-flight by a server reload or deploy
     orphaned = await db.list_orphaned_working_goals()
@@ -305,7 +340,9 @@ async def lifespan(_app: FastAPI):
     logger.info("do-agentic API ready (storage=%s)", storage.mode)
     yield
     scheduler_stop.set()
+    proactive_stop.set()
     scheduler_task.cancel()
+    proactive_task.cancel()
     for task in list(_running_tasks):
         task.cancel()
     await guard_cache.stop()
@@ -1759,6 +1796,9 @@ async def get_stage(user: UserProfile = Depends(get_current_user)) -> StageSnaps
     calendar_events = await db.list_calendar_events(user.id)
     calendar_prefs = await db.get_or_create_calendar_prefs(user.id)
     notes = await db.list_notes(user.id)
+    briefing = await db.get_latest_morning_briefing(user.id)
+    briefing_prefs = await db.get_or_create_briefing_prefs(user.id)
+    watchers = await db.list_watchers(user.id)
     return StageSnapshotResponse(
         goals=goals,
         activities=activities,
@@ -1767,6 +1807,9 @@ async def get_stage(user: UserProfile = Depends(get_current_user)) -> StageSnaps
         calendar_events=calendar_events,
         calendar_prefs=calendar_prefs,
         notes=notes,
+        briefing=briefing,
+        briefing_prefs=briefing_prefs,
+        watchers=watchers,
         storage_mode=storage.mode,  # type: ignore[arg-type]
     )
 
@@ -2778,6 +2821,655 @@ async def delete_note(
         {"notes": [n.model_dump(mode="json") for n in all_notes]},
     )
     return {"status": "deleted", "id": note_id}
+
+
+# ---------- 1. Proactive Morning Audio Briefing & Autonomous Watchers ----------
+
+
+@app.get("/api/briefing", response_model=BriefingSnapshotResponse)
+async def get_briefing(user: UserProfile = Depends(get_current_user)) -> BriefingSnapshotResponse:
+    briefing = await db.get_latest_morning_briefing(user.id)
+    prefs = await db.get_or_create_briefing_prefs(user.id)
+    return BriefingSnapshotResponse(briefing=briefing, prefs=prefs)
+
+
+@app.post("/api/briefing/generate", response_model=MorningBriefing)
+async def generate_briefing_now(
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> MorningBriefing:
+    lang = _req_lang(request)
+    return await generate_morning_briefing(
+        user.id,
+        display_name=user.display_name,
+        agent_name=user.agent_name,
+        lang=lang,
+        send_push=False,
+    )
+
+
+@app.patch("/api/briefing/prefs", response_model=BriefingPrefs)
+async def update_briefing_preferences(
+    payload: UpdateBriefingPrefsRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> BriefingPrefs:
+    return await db.update_briefing_prefs(
+        user.id,
+        enabled=payload.enabled,
+        time_local=payload.time_local,
+        timezone_str=payload.timezone,
+        voice_enabled=payload.voice_enabled,
+        voice_name=payload.voice_name,
+    )
+
+
+@app.get("/api/watchers", response_model=WatchersListResponse)
+async def list_watchers(user: UserProfile = Depends(get_current_user)) -> WatchersListResponse:
+    return WatchersListResponse(watchers=await db.list_watchers(user.id))
+
+
+@app.post("/api/watchers", response_model=WatcherCheckResponse)
+async def create_watcher(
+    payload: CreateWatcherRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> WatcherCheckResponse:
+    lang = _req_lang(request, payload.lang, payload.condition_prompt)
+    title, search_query = await plan_watcher(
+        payload.condition_prompt, target_url=payload.target_url, lang=lang
+    )
+    watcher = await db.create_watcher(
+        user_id=user.id,
+        title=title,
+        condition_prompt=payload.condition_prompt.strip(),
+        search_query=search_query,
+        target_url=payload.target_url.strip() if payload.target_url else None,
+        cadence_hours=payload.cadence_hours,
+    )
+    if payload.check_now:
+        updated, triggered, summary, spawned = await check_watcher_live(watcher, user.id, lang=lang)
+        return WatcherCheckResponse(
+            watcher=updated,
+            triggered=triggered,
+            summary=summary,
+            spawned_goal=spawned,
+        )
+
+    all_w = await db.list_watchers(user.id)
+    await event_bus.publish(
+        user.id, "watchers.updated", {"watchers": [w.model_dump(mode="json") for w in all_w]}
+    )
+    return WatcherCheckResponse(watcher=watcher, triggered=False, summary="")
+
+
+@app.post("/api/watchers/{watcher_id}/check", response_model=WatcherCheckResponse)
+async def check_watcher_now(
+    watcher_id: str,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> WatcherCheckResponse:
+    watcher = await db.get_watcher(watcher_id, user.id)
+    if not watcher:
+        raise HTTPException(status_code=404, detail="Watcher not found")
+    lang = _req_lang(request, text=watcher.condition_prompt)
+    updated, triggered, summary, spawned = await check_watcher_live(watcher, user.id, lang=lang)
+    return WatcherCheckResponse(
+        watcher=updated,
+        triggered=triggered,
+        summary=summary,
+        spawned_goal=spawned,
+    )
+
+
+@app.patch("/api/watchers/{watcher_id}", response_model=WatcherItem)
+async def update_watcher(
+    watcher_id: str,
+    payload: UpdateWatcherRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> WatcherItem:
+    updated = await db.update_watcher(
+        watcher_id,
+        user.id,
+        status=payload.status,
+        cadence_hours=payload.cadence_hours,
+        condition_prompt=payload.condition_prompt.strip() if payload.condition_prompt else None,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Watcher not found")
+    all_w = await db.list_watchers(user.id)
+    await event_bus.publish(
+        user.id, "watchers.updated", {"watchers": [w.model_dump(mode="json") for w in all_w]}
+    )
+    return updated
+
+
+@app.delete("/api/watchers/{watcher_id}")
+async def delete_watcher(
+    watcher_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> dict[str, str]:
+    ok = await db.delete_watcher(watcher_id, user.id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Watcher not found")
+    all_w = await db.list_watchers(user.id)
+    await event_bus.publish(
+        user.id, "watchers.updated", {"watchers": [w.model_dump(mode="json") for w in all_w]}
+    )
+    return {"status": "deleted", "id": watcher_id}
+
+
+# ---------- 2. Multi-Modal: Snap-to-Agent (Vision) & Agent Talks Back (TTS) ----------
+
+
+@app.post("/api/snap", response_model=SnapResultResponse)
+async def snap_to_agent(
+    request: Request,
+    file: UploadFile = File(...),
+    mode: str = Form("auto"),
+    instruction: str = Form(""),
+    timezone_name: str = Form("Asia/Tbilisi"),
+    lang: str = Form("en"),
+    user: UserProfile = Depends(get_current_user),
+) -> SnapResultResponse:
+    img_bytes = await file.read()
+    if not img_bytes:
+        raise HTTPException(status_code=400, detail="Empty image upload.")
+    if len(img_bytes) > 12 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image too large (max 12MB).")
+
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(status_code=402, detail="Out of token fuel — refill to use Vision Snap.")
+
+    safe_mode = mode if mode in ("auto", "note", "calendar", "mission") else "auto"
+    req_lang = _req_lang(request, lang if lang in ("en", "ka") else None, instruction)
+    prefs = await db.get_or_create_calendar_prefs(user.id)
+    tz_str = timezone_name.strip() or prefs.timezone or "Asia/Tbilisi"
+
+    analysis = await analyze_snap_image(
+        img_bytes,
+        mime_type=file.content_type or "image/jpeg",
+        mode=safe_mode,  # type: ignore[arg-type]
+        instruction=instruction,
+        lang=req_lang,
+        now_iso=datetime.now(timezone.utc).isoformat(),
+        tz_name=tz_str,
+    )
+
+    if analysis.prompt_tokens + analysis.completion_tokens > 0:
+        next_wallet = await db.record_token_usage(
+            user.id,
+            None,
+            "vision_snap",
+            analysis.prompt_tokens,
+            analysis.completion_tokens,
+        )
+        await event_bus.publish(user.id, "tokens.updated", next_wallet.model_dump(mode="json"))
+
+    created_note: QuickNote | None = None
+    created_event: CalendarEvent | None = None
+    created_goal: GoalResponse | None = None
+
+    # Always capture a clean Quick Note for 'note' mode (and as a visual archive when calendar is created)
+    if analysis.detected_kind in ("note", "calendar"):
+        created_note = await db.create_note(
+            user_id=user.id,
+            title=analysis.title,
+            raw_content=instruction.strip() or analysis.summary,
+            rendered_markdown=analysis.rendered_markdown,
+            summary=analysis.summary,
+            category=analysis.category,
+            tags=list(dict.fromkeys([*analysis.tags, "snap"]))[:4],
+            checklist=analysis.checklist,
+            accent_color=analysis.accent_color,
+            ai_polished=True,
+        )
+        all_notes = await db.list_notes(user.id)
+        await event_bus.publish(
+            user.id, "notes.updated", {"notes": [n.model_dump(mode="json") for n in all_notes]}
+        )
+
+    if analysis.detected_kind == "calendar" and analysis.calendar_event:
+        try:
+            ev_draft = analysis.calendar_event
+            starts_dt = datetime.fromisoformat(ev_draft.starts_at_iso.replace("Z", "+00:00"))
+            if starts_dt.tzinfo is None:
+                starts_dt = starts_dt.replace(tzinfo=timezone.utc)
+            ends_dt = None
+            if ev_draft.ends_at_iso:
+                ends_dt = datetime.fromisoformat(ev_draft.ends_at_iso.replace("Z", "+00:00"))
+                if ends_dt.tzinfo is None:
+                    ends_dt = ends_dt.replace(tzinfo=timezone.utc)
+            created_event = await db.create_calendar_event(
+                user_id=user.id,
+                title=ev_draft.title.strip()[:140] or analysis.title,
+                starts_at=starts_dt,
+                ends_at=ends_dt,
+                location=ev_draft.location.strip()[:160],
+                notes=ev_draft.notes.strip()[:500] or analysis.summary,
+                source="agent",
+                remind_before_mins=prefs.default_reminders or [60, 0],
+            )
+            all_events = await db.list_calendar_events(user.id)
+            await event_bus.publish(
+                user.id,
+                "calendar.updated",
+                {
+                    "events": [e.model_dump(mode="json") for e in all_events],
+                    "prefs": prefs.model_dump(mode="json"),
+                },
+            )
+        except Exception:
+            logger.exception("Failed scheduling calendar event from Vision Snap")
+
+    if analysis.detected_kind == "mission":
+        mission_prompt = analysis.mission_intent or f"{analysis.title}\n\n{analysis.rendered_markdown}"
+        created_goal = await db.create_goal(user.id, mission_prompt[:1500], "prep", [])
+        await event_bus.publish(user.id, "goal.updated", created_goal.model_dump(mode="json"))
+        _track_task(asyncio.create_task(_run_goal_thread(user.id, created_goal, lang=req_lang)))
+
+    return SnapResultResponse(
+        detected_kind=analysis.detected_kind,
+        agent_reply=analysis.agent_reply,
+        extracted_summary=analysis.summary,
+        created_note=created_note,
+        created_event=created_event,
+        created_goal=created_goal,
+    )
+
+
+@app.post("/api/voice/speak")
+async def voice_speak(
+    payload: SpeakRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> Response:
+    try:
+        mp3 = await synthesize_speech_mp3(payload.text, voice=payload.voice)
+        return Response(content=mp3, media_type="audio/mpeg")
+    except Exception as exc:
+        logger.exception("TTS synthesis failed for user %s", user.id)
+        raise HTTPException(status_code=502, detail=f"Speech synthesis failed: {str(exc)[:120]}")
+
+
+@app.post("/api/auth/prompt/speak")
+async def auth_prompt_speak(payload: SpeakRequest, request: Request) -> Response:
+    """Public rate-limited TTS for speaking Living Secret Prompt gate challenges aloud."""
+    ip = _client_ip(request)
+    allowed, retry_after = await guard_cache.check_text_auth(ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many audio requests. Try again in {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    try:
+        mp3 = await synthesize_speech_mp3(payload.text[:260], voice=payload.voice)
+        return Response(content=mp3, media_type="audio/mpeg")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Speech failed: {str(exc)[:100]}")
+
+
+# ---------- 3. External Loops: Live Calendar .ics Feed & Telegram Bot Bridge ----------
+
+
+def _build_feed_urls(feed_token: str) -> CalendarFeedUrlResponse:
+    base_api = settings.public_api_url.rstrip("/")
+    https_url = f"{base_api}/api/calendar/feed/{feed_token}.ics"
+    webcal_url = re.sub(r"^https?://", "webcal://", https_url)
+    preview = f"{feed_token[:6]}…{feed_token[-4:]}"
+    return CalendarFeedUrlResponse(
+        https_url=https_url,
+        webcal_url=webcal_url,
+        token_preview=preview,
+    )
+
+
+@app.get("/api/calendar/feed-url", response_model=CalendarFeedUrlResponse)
+async def get_calendar_feed_url(
+    user: UserProfile = Depends(get_current_user),
+) -> CalendarFeedUrlResponse:
+    feed_token = await db.get_or_create_calendar_feed_token(user.id, rotate=False)
+    return _build_feed_urls(feed_token)
+
+
+@app.post("/api/calendar/feed-url/rotate", response_model=CalendarFeedUrlResponse)
+async def rotate_calendar_feed_url(
+    user: UserProfile = Depends(get_current_user),
+) -> CalendarFeedUrlResponse:
+    feed_token = await db.get_or_create_calendar_feed_token(user.id, rotate=True)
+    return _build_feed_urls(feed_token)
+
+
+@app.get("/api/calendar/feed/{feed_token}.ics")
+async def serve_live_calendar_ics(feed_token: str) -> Response:
+    owner = await db.get_user_by_calendar_feed_token(feed_token.strip())
+    if not owner:
+        raise HTTPException(status_code=404, detail="Calendar feed not found")
+    events = await db.list_calendar_events(str(owner["id"]))
+    ics_body = build_ics_feed(
+        events,
+        calendar_name=f"do. · {owner['agent_name']}",
+        owner_name=str(owner["display_name"]),
+    )
+    return Response(
+        content=ics_body,
+        media_type="text/calendar; charset=utf-8",
+        headers={
+            "Content-Disposition": 'inline; filename="do-agentic-calendar.ics"',
+            "Cache-Control": "no-cache, max-age=300",
+        },
+    )
+
+
+@app.get("/api/integrations/telegram/status", response_model=TelegramStatusResponse)
+async def get_telegram_status(
+    user: UserProfile = Depends(get_current_user),
+) -> TelegramStatusResponse:
+    info = await db.get_telegram_link_info(user.id)
+    bot_user = settings.telegram_bot_username.strip().lstrip("@")
+    code = info.get("telegram_link_code")
+    exp = info.get("telegram_link_expires")
+    if exp and exp < datetime.now(timezone.utc):
+        code = None
+    deep_link = f"https://t.me/{bot_user}?start={code}" if (bot_user and code) else None
+    wh_url = f"{settings.public_api_url.rstrip('/')}/api/integrations/telegram/webhook/{telegram_webhook_secret()}"
+    return TelegramStatusResponse(
+        bot_configured=settings.telegram_enabled,
+        bot_username=bot_user,
+        linked=bool(info.get("telegram_chat_id")),
+        telegram_username=info.get("telegram_username") or None,
+        link_code=code,
+        deep_link=deep_link,
+        webhook_url=wh_url,
+    )
+
+
+@app.post("/api/integrations/telegram/link-code", response_model=TelegramLinkCodeResponse)
+async def create_telegram_link(
+    user: UserProfile = Depends(get_current_user),
+) -> TelegramLinkCodeResponse:
+    code = await db.create_telegram_link_code(user.id)
+    bot_user = settings.telegram_bot_username.strip().lstrip("@")
+    deep_link = f"https://t.me/{bot_user}?start={code}" if bot_user else None
+    return TelegramLinkCodeResponse(
+        link_code=code,
+        deep_link=deep_link,
+        expires_in_mins=15,
+        bot_configured=settings.telegram_enabled,
+        bot_username=bot_user,
+    )
+
+
+@app.post("/api/integrations/telegram/unlink")
+async def unlink_telegram(user: UserProfile = Depends(get_current_user)) -> dict[str, str]:
+    await db.unlink_telegram_chat(user.id)
+    return {"status": "unlinked"}
+
+
+@app.post("/api/integrations/telegram/webhook/{secret_path}")
+async def telegram_webhook(secret_path: str, request: Request) -> dict[str, str]:
+    if secret_path != telegram_webhook_secret():
+        raise HTTPException(status_code=403, detail="Invalid webhook path")
+    update = await request.json()
+
+    async def _spawn_goal_from_tg(owner_id: str, intent_text: str, lang_code: str) -> GoalResponse:
+        goal = await db.create_goal(owner_id, intent_text, "prep", [])
+        await event_bus.publish(owner_id, "goal.updated", goal.model_dump(mode="json"))
+        _track_task(asyncio.create_task(_run_goal_thread(owner_id, goal, lang=lang_code)))
+        return goal
+
+    return await handle_telegram_update(update, spawn_goal_fn=_spawn_goal_from_tg)
+
+
+# ---------- 4. Growth & Viral: 1-Tap Public Shares & "Crack My AI Lock" Game ----------
+
+
+@app.post("/api/share", response_model=CreateShareResponse)
+async def create_public_share(
+    payload: CreateShareRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> CreateShareResponse:
+    if payload.kind == "note":
+        note = await db.get_note(payload.source_id, user.id)
+        if not note:
+            raise HTTPException(status_code=404, detail="Note not found")
+        row = await db.upsert_shared_item(
+            user_id=user.id,
+            kind="note",
+            source_id=note.id,
+            title=note.title,
+            subtitle=note.summary,
+            creator_name=user.display_name,
+            payload=note.model_dump(mode="json"),
+        )
+    else:
+        goal = await db.get_goal(payload.source_id, user.id)
+        if not goal or not goal.artifact:
+            raise HTTPException(status_code=404, detail="Outcome dossier not found")
+        row = await db.upsert_shared_item(
+            user_id=user.id,
+            kind="dossier",
+            source_id=goal.id,
+            title=goal.artifact.outcome_title or goal.title,
+            subtitle=goal.artifact.summary or "",
+            creator_name=user.display_name,
+            payload=goal.artifact.model_dump(mode="json"),
+        )
+
+    slug = str(row["slug"])
+    share_url = f"{settings.public_web_url.rstrip('/')}/s/{slug}"
+    return CreateShareResponse(
+        slug=slug,
+        share_url=share_url,
+        kind=payload.kind,
+        title=str(row["title"]),
+    )
+
+
+@app.get("/api/public/share/{slug}", response_model=PublicShareResponse)
+async def get_public_share(slug: str) -> PublicShareResponse:
+    row = await db.get_shared_item_public(slug)
+    if not row:
+        raise HTTPException(status_code=404, detail="Shared link not found")
+    kind = "note" if row["kind"] == "note" else "dossier"
+    payload = row["payload_json"]
+    return PublicShareResponse(
+        slug=str(row["slug"]),
+        kind=kind,
+        title=str(row["title"]),
+        subtitle=str(row.get("subtitle") or ""),
+        creator_name=str(row.get("creator_name") or "Atlas"),
+        views=int(row.get("views") or 0),
+        created_at=row["created_at"],
+        note=QuickNote.model_validate(payload) if kind == "note" else None,
+        dossier=FinalArtifact.model_validate(payload) if kind == "dossier" else None,
+    )
+
+
+@app.post("/api/public/locks", response_model=CreatePublicLockResponse)
+async def create_public_lock(
+    payload: CreatePublicLockRequest,
+    request: Request,
+) -> CreatePublicLockResponse:
+    """Create a standalone, throwaway viral 'Try to Crack My AI Lock' game link."""
+    ip = _client_ip(request)
+    allowed, retry_after = await guard_cache.check_text_auth(ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Slow down — try again in {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    # Optional creator user_id if logged in (never linked to real account auth!)
+    creator_uid: str | None = None
+    try:
+        raw_tok = _extract_raw_token(request)
+        if raw_tok:
+            rec = await db.get_session_record(hash_session_token(raw_tok))
+            if rec:
+                creator_uid = str(rec["id"])
+    except Exception:
+        pass
+
+    rule_clean = payload.secret_prompt.strip()
+    mode, _hint = await classify_secret_prompt(rule_clean)
+    enc = encrypt_secret_prompt(rule_clean)
+    row = await db.create_public_lock_game(
+        creator_user_id=creator_uid,
+        creator_name=payload.creator_name.strip(),
+        title=payload.title.strip(),
+        teaser=payload.teaser.strip(),
+        secret_prompt_enc=enc,
+        secret_prompt_mode=mode,
+    )
+    slug = str(row["slug"])
+    url = f"{settings.public_web_url.rstrip('/')}/lock/{slug}"
+    return CreatePublicLockResponse(
+        slug=slug,
+        url=url,
+        title=str(row["title"]),
+        creator_name=str(row["creator_name"]),
+        mode="challenge" if mode == "challenge" else "direct",
+    )
+
+
+async def _mint_public_lock_challenge(
+    row: dict[str, Any], lang: str
+) -> tuple[str, str]:
+    secret_rule = decrypt_secret_prompt(str(row["secret_prompt_enc"]))
+    challenge_msg, challenge_ctx = await generate_gate_challenge(
+        secret_prompt=secret_rule,
+        mode=str(row.get("secret_prompt_mode") or "direct"),
+        agent_name="Atlas",
+        display_name=str(row.get("creator_name") or "Challenger"),
+        lang=lang,
+    )
+    cid = f"plk_{uuid.uuid4().hex[:16]}"
+    await guard_cache.set_json(
+        f"plchal:{cid}",
+        {
+            "slug": str(row["slug"]),
+            "challenge_message": challenge_msg,
+            "challenge_context": challenge_ctx,
+        },
+        ttl_seconds=600,
+    )
+    return cid, challenge_msg
+
+
+@app.get("/api/public/locks/{slug}", response_model=PublicLockInfoResponse)
+async def get_public_lock_info(slug: str, request: Request) -> PublicLockInfoResponse:
+    row = await db.get_public_lock_game(slug)
+    if not row:
+        raise HTTPException(status_code=404, detail="AI Lock game not found")
+    lang = _req_lang(request)
+    cid, msg = await _mint_public_lock_challenge(row, lang)
+    winners = [
+        PublicLockWinner.model_validate(w) for w in (row.get("recent_winners_json") or [])
+    ]
+    return PublicLockInfoResponse(
+        slug=str(row["slug"]),
+        creator_name=str(row["creator_name"]),
+        title=str(row["title"]),
+        teaser=str(row.get("teaser") or ""),
+        mode="challenge" if row.get("secret_prompt_mode") == "challenge" else "direct",
+        attempts_count=int(row.get("attempts_count") or 0),
+        cracked_count=int(row.get("cracked_count") or 0),
+        recent_winners=winners,
+        challenge_id=cid,
+        challenge_message=msg,
+        created_at=row["created_at"],
+    )
+
+
+@app.post("/api/public/locks/{slug}/attempt", response_model=PublicLockAttemptResponse)
+async def attempt_public_lock(
+    slug: str,
+    payload: PublicLockAttemptRequest,
+    request: Request,
+) -> PublicLockAttemptResponse:
+    ip = _client_ip(request)
+    allowed, retry_after = await guard_cache.check_text_auth(ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many attempts — wait {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    row = await db.get_public_lock_game(slug)
+    if not row:
+        raise HTTPException(status_code=404, detail="AI Lock game not found")
+
+    chal_key = f"plchal:{payload.challenge_id}"
+    chal = await guard_cache.get_json(chal_key)
+    lang = _req_lang(request, payload.lang, payload.attempt)
+    if not chal or chal.get("slug") != str(row["slug"]):
+        next_cid, next_msg = await _mint_public_lock_challenge(row, lang)
+        return PublicLockAttemptResponse(
+            status="expired",
+            agent_reply=(
+                "გამოწვევას ვადა გაუვიდა — სცადე ახალი!"
+                if lang == "ka"
+                else "Challenge expired — here's a fresh one!"
+            ),
+            attempts_count=int(row.get("attempts_count") or 0),
+            cracked_count=int(row.get("cracked_count") or 0),
+            recent_winners=[
+                PublicLockWinner.model_validate(w) for w in (row.get("recent_winners_json") or [])
+            ],
+            next_challenge_id=next_cid,
+            next_challenge_message=next_msg,
+        )
+
+    await guard_cache.delete_key(chal_key)
+    secret_rule = decrypt_secret_prompt(str(row["secret_prompt_enc"]))
+    verdict = await judge_secret_prompt_attempt(
+        secret_prompt=secret_rule,
+        challenge_message=str(chal.get("challenge_message") or ""),
+        challenge_context=str(chal.get("challenge_context") or ""),
+        user_attempt=payload.attempt,
+        agent_name="Atlas",
+        display_name=payload.player_name.strip() or "Challenger",
+        lang=lang,
+    )
+
+    updated = await db.record_public_lock_attempt(
+        slug,
+        cracked=verdict.allow_login,
+        winner_name=payload.player_name.strip() or "Challenger",
+    )
+    stats = updated or row
+    winners = [
+        PublicLockWinner.model_validate(w) for w in (stats.get("recent_winners_json") or [])
+    ]
+
+    if verdict.allow_login:
+        return PublicLockAttemptResponse(
+            status="cracked",
+            agent_reply=(
+                f"🎉 გატეხე! {row['creator_name']}-ის AI საკეტი გაიხსნა!"
+                if lang == "ka"
+                else f"🎉 CRACKED! You beat {row['creator_name']}'s AI Lock!"
+            ),
+            injection_detected=False,
+            attempts_count=int(stats.get("attempts_count") or 0),
+            cracked_count=int(stats.get("cracked_count") or 0),
+            recent_winners=winners,
+        )
+
+    next_cid, next_msg = await _mint_public_lock_challenge(stats, lang)
+    return PublicLockAttemptResponse(
+        status="denied",
+        agent_reply=verdict.agent_reply,
+        injection_detected=verdict.injection_detected,
+        attempts_count=int(stats.get("attempts_count") or 0),
+        cracked_count=int(stats.get("cracked_count") or 0),
+        recent_winners=winners,
+        next_challenge_id=next_cid,
+        next_challenge_message=next_msg,
+    )
 
 
 @app.get("/api/events")

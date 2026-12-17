@@ -24,6 +24,7 @@ import {
   type UserProfile,
 } from '../api/client'
 import { LanguageToggle, useI18n } from '../i18n/LanguageContext'
+import { SpeakButton } from './SpeakButton'
 
 interface AgentGateProps {
   onAuthenticated: (user: UserProfile, greeting?: string) => void
@@ -637,10 +638,15 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                         </div>
 
                         {/* Agent's Live Custom Challenge Speech Bubble */}
-                        <div className="rounded-xl border border-white/[0.08] bg-[#0B0C0F] p-4">
-                          <p className="break-words text-sm sm:text-base leading-relaxed text-[#F4F2EC]">
+                        <div className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0B0C0F] p-4">
+                          <p className="min-w-0 flex-1 break-words text-sm sm:text-base leading-relaxed text-[#F4F2EC]">
                             “{knockResult.challenge_message}”
                           </p>
+                          <SpeakButton
+                            text={knockResult.challenge_message}
+                            isPublicGate
+                            compact
+                          />
                         </div>
 
                         {/* Speak Answer Button (works in selected Georgian / English!) */}
@@ -880,8 +886,8 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                 <p className="break-words text-center text-xs text-rose-300">{errorMsg}</p>
               )}
 
-              {/* Quiet Backup PQ Key Toggle */}
-              <div className="pt-1 text-center">
+              {/* Quiet Backup PQ Key Toggle + Public AI Lock Viral Game */}
+              <div className="space-y-2 pt-1 text-center">
                 <button
                   type="button"
                   onClick={() => {
@@ -892,6 +898,15 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                 >
                   {backupMode ? t('lp_backup_back') : t('lp_backup_toggle')}
                 </button>
+                <div>
+                  <a
+                    href="/lock/new"
+                    className="inline-flex items-center gap-1 text-[11px] text-emerald-300/80 transition hover:text-emerald-200 hover:underline"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>{t('viral_lock_try_gate')}</span>
+                  </a>
+                </div>
               </div>
             </motion.div>
           )}

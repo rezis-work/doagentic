@@ -10,6 +10,7 @@ import {
   Pin,
   PinOff,
   Search,
+  Share2,
   Sparkles,
   Square,
   StickyNote,
@@ -25,6 +26,7 @@ import {
 } from '../api/client'
 import { useI18n } from '../i18n/LanguageContext'
 import { NoteMarkdown } from './NoteMarkdown'
+import { SpeakButton } from './SpeakButton'
 import { VoiceRecorderButton } from './VoiceRecorderButton'
 
 interface NotesWorkspaceProps {
@@ -107,6 +109,21 @@ export function NotesWorkspace({
   const [showRaw, setShowRaw] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [sharedNoteId, setSharedNoteId] = useState<string | null>(null)
+
+  const handleShareNote = async (note: QuickNote) => {
+    setBusyId(note.id)
+    try {
+      const res = await api.createShare('note', note.id)
+      await navigator.clipboard.writeText(res.share_url).catch(() => {})
+      setSharedNoteId(note.id)
+      setTimeout(() => setSharedNoteId((cur) => (cur === note.id ? null : cur)), 2600)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not share note')
+    } finally {
+      setBusyId(null)
+    }
+  }
 
   const selectedNote = useMemo(
     () => notes.find((n) => n.id === selectedId) || null,
@@ -334,6 +351,27 @@ export function NotesWorkspace({
                 <Wand2 className="h-3.5 w-3.5 text-emerald-300" />
               )}
               <span className="hidden sm:inline">{t('notes_re_polish')}</span>
+            </button>
+
+            <SpeakButton
+              text={`${selectedNote.title}. ${selectedNote.summary || ''} ${selectedNote.raw_content}`}
+              compact
+            />
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void handleShareNote(selectedNote)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.03] px-2.5 py-1.5 text-xs text-zinc-300 transition hover:border-amber-300/40 hover:text-amber-100 disabled:opacity-50"
+            >
+              {sharedNoteId === selectedNote.id ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5 text-amber-300" />
+              )}
+              <span className="hidden sm:inline">
+                {sharedNoteId === selectedNote.id ? t('share_copied') : t('share_btn')}
+              </span>
             </button>
 
             <button

@@ -343,6 +343,9 @@ class StageSnapshotResponse(BaseModel):
     calendar_events: list["CalendarEvent"] = Field(default_factory=list)
     calendar_prefs: "CalendarPrefs | None" = None
     notes: list["QuickNote"] = Field(default_factory=list)
+    briefing: "MorningBriefing | None" = None
+    briefing_prefs: "BriefingPrefs | None" = None
+    watchers: list["WatcherItem"] = Field(default_factory=list)
     storage_mode: Literal["tigris", "local"]
 
 
@@ -646,6 +649,220 @@ class UpdateNoteRequest(BaseModel):
 
 class NotesListResponse(BaseModel):
     notes: list[QuickNote] = Field(default_factory=list)
+
+
+# ---------- Proactive Morning Briefing & Audio ----------
+
+VoiceName = Literal["nova", "alloy", "echo", "fable", "onyx", "shimmer"]
+
+
+class BriefingPrefs(BaseModel):
+    enabled: bool = True
+    time_local: str = "08:30"
+    timezone: str = "Asia/Tbilisi"
+    voice_enabled: bool = True
+    voice_name: VoiceName = "nova"
+    last_sent_date: str | None = None
+    updated_at: datetime | None = None
+
+
+class UpdateBriefingPrefsRequest(BaseModel):
+    enabled: bool | None = None
+    time_local: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    timezone: str | None = Field(default=None, max_length=64)
+    voice_enabled: bool | None = None
+    voice_name: VoiceName | None = None
+
+
+class MorningBriefing(BaseModel):
+    id: str
+    briefing_date: str
+    headline: str
+    summary: str
+    highlights: list[str] = Field(default_factory=list)
+    action_focus: str = ""
+    spoken_script: str = ""
+    lang: LangCode = "en"
+    created_at: datetime
+
+
+class BriefingSnapshotResponse(BaseModel):
+    briefing: MorningBriefing | None = None
+    prefs: BriefingPrefs
+
+
+# ---------- Autonomous Background Watchers ----------
+
+WatcherStatus = Literal["active", "triggered", "paused"]
+
+
+class WatcherItem(BaseModel):
+    id: str
+    title: str
+    condition_prompt: str
+    search_query: str = ""
+    target_url: str | None = None
+    cadence_hours: int = 24
+    status: WatcherStatus = "active"
+    last_checked_at: datetime | None = None
+    last_result_summary: str = ""
+    triggered_at: datetime | None = None
+    triggered_goal_id: str | None = None
+    check_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreateWatcherRequest(BaseModel):
+    condition_prompt: str = Field(min_length=4, max_length=500)
+    target_url: str | None = Field(default=None, max_length=1000)
+    cadence_hours: int = Field(default=24, ge=1, le=168)
+    check_now: bool = True
+    lang: LangCode = "en"
+
+
+class UpdateWatcherRequest(BaseModel):
+    status: WatcherStatus | None = None
+    cadence_hours: int | None = Field(default=None, ge=1, le=168)
+    condition_prompt: str | None = Field(default=None, min_length=4, max_length=500)
+
+
+class WatchersListResponse(BaseModel):
+    watchers: list[WatcherItem] = Field(default_factory=list)
+
+
+class WatcherCheckResponse(BaseModel):
+    watcher: WatcherItem
+    triggered: bool = False
+    summary: str = ""
+    spawned_goal: GoalResponse | None = None
+
+
+# ---------- Multi-Modal: Snap-to-Agent (Vision) & Agent Talks Back (TTS) ----------
+
+SnapMode = Literal["auto", "note", "calendar", "mission"]
+
+
+class SnapResultResponse(BaseModel):
+    detected_kind: Literal["note", "calendar", "mission"]
+    agent_reply: str
+    extracted_summary: str
+    created_note: QuickNote | None = None
+    created_event: CalendarEvent | None = None
+    created_goal: GoalResponse | None = None
+
+
+class SpeakRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2500)
+    voice: VoiceName = "nova"
+
+
+# ---------- External Loops: Live Calendar .ics Feed & Telegram Bot Bridge ----------
+
+
+class CalendarFeedUrlResponse(BaseModel):
+    https_url: str
+    webcal_url: str
+    token_preview: str
+
+
+class TelegramStatusResponse(BaseModel):
+    bot_configured: bool
+    bot_username: str = ""
+    linked: bool = False
+    telegram_username: str | None = None
+    link_code: str | None = None
+    deep_link: str | None = None
+    webhook_url: str = ""
+
+
+class TelegramLinkCodeResponse(BaseModel):
+    link_code: str
+    deep_link: str | None = None
+    expires_in_mins: int = 15
+    bot_configured: bool = False
+    bot_username: str = ""
+
+
+# ---------- Growth & Viral: 1-Tap Public Shares & "Crack My AI Lock" Game ----------
+
+
+class CreateShareRequest(BaseModel):
+    kind: Literal["note", "dossier"]
+    source_id: str = Field(min_length=3, max_length=80)
+
+
+class CreateShareResponse(BaseModel):
+    slug: str
+    share_url: str
+    kind: Literal["note", "dossier"]
+    title: str
+
+
+class PublicShareResponse(BaseModel):
+    slug: str
+    kind: Literal["note", "dossier"]
+    title: str
+    subtitle: str = ""
+    creator_name: str = "Atlas"
+    views: int = 0
+    created_at: datetime
+    note: QuickNote | None = None
+    dossier: FinalArtifact | None = None
+
+
+class PublicLockWinner(BaseModel):
+    name: str
+    attempts: int = 1
+    cracked_at: str
+
+
+class CreatePublicLockRequest(BaseModel):
+    creator_name: str = Field(min_length=1, max_length=48)
+    title: str = Field(min_length=2, max_length=90)
+    teaser: str = Field(default="", max_length=240)
+    secret_prompt: str = Field(min_length=8, max_length=700)
+    lang: LangCode = "en"
+
+
+class CreatePublicLockResponse(BaseModel):
+    slug: str
+    url: str
+    title: str
+    creator_name: str
+    mode: Literal["direct", "challenge"] = "direct"
+
+
+class PublicLockInfoResponse(BaseModel):
+    slug: str
+    creator_name: str
+    title: str
+    teaser: str
+    mode: Literal["direct", "challenge"] = "direct"
+    attempts_count: int = 0
+    cracked_count: int = 0
+    recent_winners: list[PublicLockWinner] = Field(default_factory=list)
+    challenge_id: str
+    challenge_message: str
+    created_at: datetime
+
+
+class PublicLockAttemptRequest(BaseModel):
+    challenge_id: str = Field(min_length=4, max_length=80)
+    attempt: str = Field(min_length=1, max_length=800)
+    player_name: str = Field(default="Challenger", max_length=40)
+    lang: LangCode = "en"
+
+
+class PublicLockAttemptResponse(BaseModel):
+    status: Literal["cracked", "denied", "expired"]
+    agent_reply: str
+    injection_detected: bool = False
+    attempts_count: int = 0
+    cracked_count: int = 0
+    recent_winners: list[PublicLockWinner] = Field(default_factory=list)
+    next_challenge_id: str | None = None
+    next_challenge_message: str | None = None
 
 
 StageSnapshotResponse.model_rebuild()

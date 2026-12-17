@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     public_api_url: str = "http://127.0.0.1:8000"
     public_web_url: str = "http://127.0.0.1:5173"
 
+    # Optional Telegram Bot Bridge
+    telegram_bot_token: str = ""
+    telegram_bot_username: str = ""
+
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     @property
@@ -60,6 +64,10 @@ class Settings(BaseSettings):
     @property
     def bog_live_enabled(self) -> bool:
         return bool(self.bog_client_id.strip() and self.bog_client_secret.strip())
+
+    @property
+    def telegram_enabled(self) -> bool:
+        return bool(self.telegram_bot_token.strip())
 
 
 @lru_cache

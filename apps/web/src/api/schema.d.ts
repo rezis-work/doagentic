@@ -819,6 +819,371 @@ export interface paths {
         patch: operations["update_note_api_notes__note_id__patch"];
         trace?: never;
     };
+    "/api/briefing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Briefing */
+        get: operations["get_briefing_api_briefing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/briefing/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate Briefing Now */
+        post: operations["generate_briefing_now_api_briefing_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/briefing/prefs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Briefing Preferences */
+        patch: operations["update_briefing_preferences_api_briefing_prefs_patch"];
+        trace?: never;
+    };
+    "/api/watchers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Watchers */
+        get: operations["list_watchers_api_watchers_get"];
+        put?: never;
+        /** Create Watcher */
+        post: operations["create_watcher_api_watchers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/watchers/{watcher_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Watcher Now */
+        post: operations["check_watcher_now_api_watchers__watcher_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/watchers/{watcher_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Watcher */
+        delete: operations["delete_watcher_api_watchers__watcher_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Watcher */
+        patch: operations["update_watcher_api_watchers__watcher_id__patch"];
+        trace?: never;
+    };
+    "/api/snap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Snap To Agent */
+        post: operations["snap_to_agent_api_snap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/speak": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Voice Speak */
+        post: operations["voice_speak_api_voice_speak_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/prompt/speak": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Prompt Speak
+         * @description Public rate-limited TTS for speaking Living Secret Prompt gate challenges aloud.
+         */
+        post: operations["auth_prompt_speak_api_auth_prompt_speak_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/feed-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Calendar Feed Url */
+        get: operations["get_calendar_feed_url_api_calendar_feed_url_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/feed-url/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Calendar Feed Url */
+        post: operations["rotate_calendar_feed_url_api_calendar_feed_url_rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/feed/{feed_token}.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve Live Calendar Ics */
+        get: operations["serve_live_calendar_ics_api_calendar_feed__feed_token__ics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/telegram/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Telegram Status */
+        get: operations["get_telegram_status_api_integrations_telegram_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/telegram/link-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Telegram Link */
+        post: operations["create_telegram_link_api_integrations_telegram_link_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/telegram/unlink": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unlink Telegram */
+        post: operations["unlink_telegram_api_integrations_telegram_unlink_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/telegram/webhook/{secret_path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Telegram Webhook */
+        post: operations["telegram_webhook_api_integrations_telegram_webhook__secret_path__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Public Share */
+        post: operations["create_public_share_api_share_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/share/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Public Share */
+        get: operations["get_public_share_api_public_share__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/locks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Public Lock
+         * @description Create a standalone, throwaway viral 'Try to Crack My AI Lock' game link.
+         */
+        post: operations["create_public_lock_api_public_locks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/locks/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Public Lock Info */
+        get: operations["get_public_lock_info_api_public_locks__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/locks/{slug}/attempt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attempt Public Lock */
+        post: operations["attempt_public_lock_api_public_locks__slug__attempt_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -1121,6 +1486,34 @@ export interface components {
             /** Lang */
             lang?: string | null;
         };
+        /** Body_snap_to_agent_api_snap_post */
+        Body_snap_to_agent_api_snap_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /**
+             * Mode
+             * @default auto
+             */
+            mode: string;
+            /**
+             * Instruction
+             * @default
+             */
+            instruction: string;
+            /**
+             * Timezone Name
+             * @default Asia/Tbilisi
+             */
+            timezone_name: string;
+            /**
+             * Lang
+             * @default en
+             */
+            lang: string;
+        };
         /** Body_transcribe_voice_api_voice_transcribe_post */
         Body_transcribe_voice_api_voice_transcribe_post: {
             /**
@@ -1155,6 +1548,44 @@ export interface components {
             resumed_goal?: components["schemas"]["GoalResponse"] | null;
             /** Agent Reply */
             agent_reply: string;
+        };
+        /** BriefingPrefs */
+        BriefingPrefs: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Time Local
+             * @default 08:30
+             */
+            time_local: string;
+            /**
+             * Timezone
+             * @default Asia/Tbilisi
+             */
+            timezone: string;
+            /**
+             * Voice Enabled
+             * @default true
+             */
+            voice_enabled: boolean;
+            /**
+             * Voice Name
+             * @default nova
+             * @enum {string}
+             */
+            voice_name: "nova" | "alloy" | "echo" | "fable" | "onyx" | "shimmer";
+            /** Last Sent Date */
+            last_sent_date?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** BriefingSnapshotResponse */
+        BriefingSnapshotResponse: {
+            briefing?: components["schemas"]["MorningBriefing"] | null;
+            prefs: components["schemas"]["BriefingPrefs"];
         };
         /** CalendarAgentCommandRequest */
         CalendarAgentCommandRequest: {
@@ -1253,6 +1684,15 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** CalendarFeedUrlResponse */
+        CalendarFeedUrlResponse: {
+            /** Https Url */
+            https_url: string;
+            /** Webcal Url */
+            webcal_url: string;
+            /** Token Preview */
+            token_preview: string;
         };
         /** CalendarPrefs */
         CalendarPrefs: {
@@ -1443,6 +1883,90 @@ export interface components {
             enhance_with_ai: boolean;
             /** Accent Color */
             accent_color?: ("amber" | "emerald" | "violet" | "sky" | "rose") | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** CreatePublicLockRequest */
+        CreatePublicLockRequest: {
+            /** Creator Name */
+            creator_name: string;
+            /** Title */
+            title: string;
+            /**
+             * Teaser
+             * @default
+             */
+            teaser: string;
+            /** Secret Prompt */
+            secret_prompt: string;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** CreatePublicLockResponse */
+        CreatePublicLockResponse: {
+            /** Slug */
+            slug: string;
+            /** Url */
+            url: string;
+            /** Title */
+            title: string;
+            /** Creator Name */
+            creator_name: string;
+            /**
+             * Mode
+             * @default direct
+             * @enum {string}
+             */
+            mode: "direct" | "challenge";
+        };
+        /** CreateShareRequest */
+        CreateShareRequest: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "note" | "dossier";
+            /** Source Id */
+            source_id: string;
+        };
+        /** CreateShareResponse */
+        CreateShareResponse: {
+            /** Slug */
+            slug: string;
+            /** Share Url */
+            share_url: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "note" | "dossier";
+            /** Title */
+            title: string;
+        };
+        /** CreateWatcherRequest */
+        CreateWatcherRequest: {
+            /** Condition Prompt */
+            condition_prompt: string;
+            /** Target Url */
+            target_url?: string | null;
+            /**
+             * Cadence Hours
+             * @default 24
+             */
+            cadence_hours: number;
+            /**
+             * Check Now
+             * @default true
+             */
+            check_now: boolean;
             /**
              * Lang
              * @default en
@@ -1691,6 +2215,40 @@ export interface components {
             /** Actions */
             actions?: components["schemas"]["ActionButton"][];
         };
+        /** MorningBriefing */
+        MorningBriefing: {
+            /** Id */
+            id: string;
+            /** Briefing Date */
+            briefing_date: string;
+            /** Headline */
+            headline: string;
+            /** Summary */
+            summary: string;
+            /** Highlights */
+            highlights?: string[];
+            /**
+             * Action Focus
+             * @default
+             */
+            action_focus: string;
+            /**
+             * Spoken Script
+             * @default
+             */
+            spoken_script: string;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** NoteChecklistItem */
         NoteChecklistItem: {
             /** Id */
@@ -1905,6 +2463,139 @@ export interface components {
             /** Next Challenge Message */
             next_challenge_message?: string | null;
         };
+        /** PublicLockAttemptRequest */
+        PublicLockAttemptRequest: {
+            /** Challenge Id */
+            challenge_id: string;
+            /** Attempt */
+            attempt: string;
+            /**
+             * Player Name
+             * @default Challenger
+             */
+            player_name: string;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** PublicLockAttemptResponse */
+        PublicLockAttemptResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "cracked" | "denied" | "expired";
+            /** Agent Reply */
+            agent_reply: string;
+            /**
+             * Injection Detected
+             * @default false
+             */
+            injection_detected: boolean;
+            /**
+             * Attempts Count
+             * @default 0
+             */
+            attempts_count: number;
+            /**
+             * Cracked Count
+             * @default 0
+             */
+            cracked_count: number;
+            /** Recent Winners */
+            recent_winners?: components["schemas"]["PublicLockWinner"][];
+            /** Next Challenge Id */
+            next_challenge_id?: string | null;
+            /** Next Challenge Message */
+            next_challenge_message?: string | null;
+        };
+        /** PublicLockInfoResponse */
+        PublicLockInfoResponse: {
+            /** Slug */
+            slug: string;
+            /** Creator Name */
+            creator_name: string;
+            /** Title */
+            title: string;
+            /** Teaser */
+            teaser: string;
+            /**
+             * Mode
+             * @default direct
+             * @enum {string}
+             */
+            mode: "direct" | "challenge";
+            /**
+             * Attempts Count
+             * @default 0
+             */
+            attempts_count: number;
+            /**
+             * Cracked Count
+             * @default 0
+             */
+            cracked_count: number;
+            /** Recent Winners */
+            recent_winners?: components["schemas"]["PublicLockWinner"][];
+            /** Challenge Id */
+            challenge_id: string;
+            /** Challenge Message */
+            challenge_message: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** PublicLockWinner */
+        PublicLockWinner: {
+            /** Name */
+            name: string;
+            /**
+             * Attempts
+             * @default 1
+             */
+            attempts: number;
+            /** Cracked At */
+            cracked_at: string;
+        };
+        /** PublicShareResponse */
+        PublicShareResponse: {
+            /** Slug */
+            slug: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "note" | "dossier";
+            /** Title */
+            title: string;
+            /**
+             * Subtitle
+             * @default
+             */
+            subtitle: string;
+            /**
+             * Creator Name
+             * @default Atlas
+             */
+            creator_name: string;
+            /**
+             * Views
+             * @default 0
+             */
+            views: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            note?: components["schemas"]["QuickNote"] | null;
+            dossier?: components["schemas"]["FinalArtifact"] | null;
+        };
         /** PushStatusResponse */
         PushStatusResponse: {
             /** Vapid Public Key */
@@ -2014,6 +2705,32 @@ export interface components {
             /** Agent Reply */
             agent_reply: string;
         };
+        /** SnapResultResponse */
+        SnapResultResponse: {
+            /**
+             * Detected Kind
+             * @enum {string}
+             */
+            detected_kind: "note" | "calendar" | "mission";
+            /** Agent Reply */
+            agent_reply: string;
+            /** Extracted Summary */
+            extracted_summary: string;
+            created_note?: components["schemas"]["QuickNote"] | null;
+            created_event?: components["schemas"]["CalendarEvent"] | null;
+            created_goal?: components["schemas"]["GoalResponse"] | null;
+        };
+        /** SpeakRequest */
+        SpeakRequest: {
+            /** Text */
+            text: string;
+            /**
+             * Voice
+             * @default nova
+             * @enum {string}
+             */
+            voice: "nova" | "alloy" | "echo" | "fable" | "onyx" | "shimmer";
+        };
         /** StageSnapshotResponse */
         StageSnapshotResponse: {
             /** Goals */
@@ -2028,11 +2745,63 @@ export interface components {
             calendar_prefs?: components["schemas"]["CalendarPrefs"] | null;
             /** Notes */
             notes?: components["schemas"]["QuickNote"][];
+            briefing?: components["schemas"]["MorningBriefing"] | null;
+            briefing_prefs?: components["schemas"]["BriefingPrefs"] | null;
+            /** Watchers */
+            watchers?: components["schemas"]["WatcherItem"][];
             /**
              * Storage Mode
              * @enum {string}
              */
             storage_mode: "tigris" | "local";
+        };
+        /** TelegramLinkCodeResponse */
+        TelegramLinkCodeResponse: {
+            /** Link Code */
+            link_code: string;
+            /** Deep Link */
+            deep_link?: string | null;
+            /**
+             * Expires In Mins
+             * @default 15
+             */
+            expires_in_mins: number;
+            /**
+             * Bot Configured
+             * @default false
+             */
+            bot_configured: boolean;
+            /**
+             * Bot Username
+             * @default
+             */
+            bot_username: string;
+        };
+        /** TelegramStatusResponse */
+        TelegramStatusResponse: {
+            /** Bot Configured */
+            bot_configured: boolean;
+            /**
+             * Bot Username
+             * @default
+             */
+            bot_username: string;
+            /**
+             * Linked
+             * @default false
+             */
+            linked: boolean;
+            /** Telegram Username */
+            telegram_username?: string | null;
+            /** Link Code */
+            link_code?: string | null;
+            /** Deep Link */
+            deep_link?: string | null;
+            /**
+             * Webhook Url
+             * @default
+             */
+            webhook_url: string;
         };
         /** TokenUsageEntry */
         TokenUsageEntry: {
@@ -2093,6 +2862,19 @@ export interface components {
              * @enum {string}
              */
             autonomy: "watch" | "prep" | "handle";
+        };
+        /** UpdateBriefingPrefsRequest */
+        UpdateBriefingPrefsRequest: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Time Local */
+            time_local?: string | null;
+            /** Timezone */
+            timezone?: string | null;
+            /** Voice Enabled */
+            voice_enabled?: boolean | null;
+            /** Voice Name */
+            voice_name?: ("nova" | "alloy" | "echo" | "fable" | "onyx" | "shimmer") | null;
         };
         /** UpdateCalendarEventRequest */
         UpdateCalendarEventRequest: {
@@ -2195,6 +2977,15 @@ export interface components {
             summary_hint: string;
             /** Agent Reply */
             agent_reply: string;
+        };
+        /** UpdateWatcherRequest */
+        UpdateWatcherRequest: {
+            /** Status */
+            status?: ("active" | "triggered" | "paused") | null;
+            /** Cadence Hours */
+            cadence_hours?: number | null;
+            /** Condition Prompt */
+            condition_prompt?: string | null;
         };
         /** UserDecisionRequest */
         UserDecisionRequest: {
@@ -2323,6 +3114,79 @@ export interface components {
             extracted_code?: string | null;
             /** Suggested Code */
             suggested_code?: string | null;
+        };
+        /** WatcherCheckResponse */
+        WatcherCheckResponse: {
+            watcher: components["schemas"]["WatcherItem"];
+            /**
+             * Triggered
+             * @default false
+             */
+            triggered: boolean;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            spawned_goal?: components["schemas"]["GoalResponse"] | null;
+        };
+        /** WatcherItem */
+        WatcherItem: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Condition Prompt */
+            condition_prompt: string;
+            /**
+             * Search Query
+             * @default
+             */
+            search_query: string;
+            /** Target Url */
+            target_url?: string | null;
+            /**
+             * Cadence Hours
+             * @default 24
+             */
+            cadence_hours: number;
+            /**
+             * Status
+             * @default active
+             * @enum {string}
+             */
+            status: "active" | "triggered" | "paused";
+            /** Last Checked At */
+            last_checked_at?: string | null;
+            /**
+             * Last Result Summary
+             * @default
+             */
+            last_result_summary: string;
+            /** Triggered At */
+            triggered_at?: string | null;
+            /** Triggered Goal Id */
+            triggered_goal_id?: string | null;
+            /**
+             * Check Count
+             * @default 0
+             */
+            check_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** WatchersListResponse */
+        WatchersListResponse: {
+            /** Watchers */
+            watchers?: components["schemas"]["WatcherItem"][];
         };
     };
     responses: never;
@@ -3741,6 +4605,659 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuickNote"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_briefing_api_briefing_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BriefingSnapshotResponse"];
+                };
+            };
+        };
+    };
+    generate_briefing_now_api_briefing_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MorningBriefing"];
+                };
+            };
+        };
+    };
+    update_briefing_preferences_api_briefing_prefs_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBriefingPrefsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BriefingPrefs"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_watchers_api_watchers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchersListResponse"];
+                };
+            };
+        };
+    };
+    create_watcher_api_watchers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWatcherRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatcherCheckResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_watcher_now_api_watchers__watcher_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watcher_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatcherCheckResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_watcher_api_watchers__watcher_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watcher_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_watcher_api_watchers__watcher_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watcher_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWatcherRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatcherItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    snap_to_agent_api_snap_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_snap_to_agent_api_snap_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapResultResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_speak_api_voice_speak_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeakRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_prompt_speak_api_auth_prompt_speak_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeakRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_calendar_feed_url_api_calendar_feed_url_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarFeedUrlResponse"];
+                };
+            };
+        };
+    };
+    rotate_calendar_feed_url_api_calendar_feed_url_rotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarFeedUrlResponse"];
+                };
+            };
+        };
+    };
+    serve_live_calendar_ics_api_calendar_feed__feed_token__ics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feed_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_telegram_status_api_integrations_telegram_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramStatusResponse"];
+                };
+            };
+        };
+    };
+    create_telegram_link_api_integrations_telegram_link_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramLinkCodeResponse"];
+                };
+            };
+        };
+    };
+    unlink_telegram_api_integrations_telegram_unlink_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+    };
+    telegram_webhook_api_integrations_telegram_webhook__secret_path__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                secret_path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_public_share_api_share_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateShareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateShareResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_public_share_api_public_share__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_public_lock_api_public_locks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePublicLockRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatePublicLockResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_public_lock_info_api_public_locks__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLockInfoResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attempt_public_lock_api_public_locks__slug__attempt_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicLockAttemptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLockAttemptResponse"];
                 };
             };
             /** @description Validation Error */

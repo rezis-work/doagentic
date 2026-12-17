@@ -9,6 +9,7 @@ import {
   HardDrive,
   Loader2,
   LogOut,
+  Radar,
   RotateCcw,
   Sparkles,
   StickyNote,
@@ -23,17 +24,22 @@ import {
   type ActivityEvent,
   type AttachmentMeta,
   type AutonomyLevel,
+  type BriefingPrefs,
   type CalendarEvent,
   type CalendarPrefs,
   type Goal,
   type MemoryItem,
+  type MorningBriefing,
   type QuickNote,
+  type SnapResultResponse,
   type TokenWallet,
   type UserDecision,
   type UserProfile,
+  type WatcherItem,
 } from './api/client'
 import { AgentGate } from './components/AgentGate'
 import { AgentIdentityMenu } from './components/AgentIdentityMenu'
+import { BriefingCard } from './components/BriefingCard'
 import { CalendarWorkspace } from './components/CalendarWorkspace'
 import { InstallPwaBanner } from './components/InstallPwaBanner'
 import { IntentBar } from './components/IntentBar'
@@ -41,6 +47,9 @@ import { MemoryDrawer } from './components/MemoryDrawer'
 import { MissionWorkspace } from './components/MissionWorkspace'
 import { NotesWorkspace } from './components/NotesWorkspace'
 import { OutcomeDossier } from './components/OutcomeDossier'
+import { ProactiveHub } from './components/ProactiveHub'
+import { PublicLockGame } from './components/PublicLockGame'
+import { PublicShareView } from './components/PublicShareView'
 import { PulseRail } from './components/PulseRail'
 import { TokenFuelDrawer } from './components/TokenFuelDrawer'
 import { VoiceRecorderButton } from './components/VoiceRecorderButton'
@@ -48,6 +57,21 @@ import { MorphingCard } from './components/cards/MorphingCard'
 import { LanguageToggle, useI18n } from './i18n/LanguageContext'
 
 export function App() {
+  // Zero-login public routes: /s/:slug (Shareable Note/Dossier) & /lock/:slug (Viral AI Lock Game)
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  const shareMatch = pathname.match(/^\/s\/([a-zA-Z0-9_-]+)\/?$/)
+  if (shareMatch) {
+    return <PublicShareView slug={shareMatch[1]} />
+  }
+  const lockMatch = pathname.match(/^\/lock\/([a-zA-Z0-9_-]+)\/?$/)
+  if (lockMatch) {
+    return <PublicLockGame slug={lockMatch[1]} />
+  }
+
+  return <AuthenticatedApp />
+}
+
+function AuthenticatedApp() {
   const { t } = useI18n()
   const [user, setUser] = useState<UserProfile | null>(null)
   const [authChecking, setAuthChecking] = useState(true)
@@ -61,6 +85,9 @@ export function App() {
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([])
   const [calendarPrefs, setCalendarPrefs] = useState<CalendarPrefs | null>(null)
   const [notes, setNotes] = useState<QuickNote[]>([])
+  const [briefing, setBriefing] = useState<MorningBriefing | null>(null)
+  const [briefingPrefs, setBriefingPrefs] = useState<BriefingPrefs | null>(null)
+  const [watchers, setWatchers] = useState<WatcherItem[]>([])
   const [storageMode, setStorageMode] = useState<'tigris' | 'local'>('local')
   const [connected, setConnected] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -68,6 +95,8 @@ export function App() {
   const [busyGoalIds, setBusyGoalIds] = useState<Record<string, boolean>>({})
   const [memoryOpen, setMemoryOpen] = useState(false)
   const [fuelOpen, setFuelOpen] = useState(false)
+  const [radarOpen, setRadarOpen] = useState(false)
+  const [radarTab, setRadarTab] = useState<'watchers' | 'briefing' | 'bridges'>('watchers')
   const [notesOpen, setNotesOpen] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get('view') === 'notes'
@@ -120,11 +149,15 @@ export function App() {
     setCalendarEvents([])
     setCalendarPrefs(null)
     setNotes([])
+    setBriefing(null)
+    setBriefingPrefs(null)
+    setWatchers([])
     setStageError(null)
     setConnected(false)
     setActiveDossierId(null)
     setCalendarOpen(false)
     setNotesOpen(false)
+    setRadarOpen(false)
     setRecentHandledBanner(null)
     setBusyGoalIds({})
     prevStatusRef.current = {}
@@ -185,6 +218,9 @@ export function App() {
       setCalendarEvents(snap.calendar_events || [])
       setCalendarPrefs(snap.calendar_prefs || null)
       setNotes(snap.notes || [])
+      setBriefing(snap.briefing || null)
+      setBriefingPrefs(snap.briefing_prefs || null)
+      setWatchers(snap.watchers || [])
       setStorageMode(snap.storage_mode)
     } catch (err) {
       if (err instanceof UnauthorizedError) {
@@ -287,6 +323,24 @@ export function App() {
       }
     })
 
+    es.addEventListener('briefing.updated', (e) => {
+      try {
+        const nextBrief = JSON.parse((e as MessageEvent).data) as MorningBriefing
+        setBriefing(nextBrief)
+      } catch {
+        // ignore
+      }
+    })
+
+    es.addEventListener('watchers.updated', (e) => {
+      try {
+        const data = JSON.parse((e as MessageEvent).data) as { watchers?: WatcherItem[] }
+        if (data.watchers) setWatchers(data.watchers)
+      } catch {
+        // ignore
+      }
+    })
+
     es.addEventListener('calendar.reminder', (e) => {
       try {
         const data = JSON.parse((e as MessageEvent).data) as { title?: string; body?: string }
@@ -383,9 +437,43 @@ export function App() {
     setActiveDossierId(null)
     setCalendarOpen(false)
     setNotesOpen(false)
+    setRadarOpen(false)
     setMobileTab('stage')
     const created = await api.createGoal(rawIntent, autonomy, attachments)
     upsertGoal(created)
+  }
+
+  const handleSnapResult = (res: SnapResultResponse) => {
+    setGreeting(res.agent_reply)
+    setTimeout(() => setGreeting(null), 6500)
+    if (res.created_note) {
+      setNotes((prev) => [res.created_note!, ...prev.filter((n) => n.id !== res.created_note!.id)])
+    }
+    if (res.created_event) {
+      setCalendarEvents((prev) => [
+        res.created_event!,
+        ...prev.filter((e) => e.id !== res.created_event!.id),
+      ])
+    }
+    if (res.created_goal) {
+      upsertGoal(res.created_goal)
+    }
+    if (res.detected_kind === 'note') {
+      setNotesOpen(true)
+      setCalendarOpen(false)
+      setRadarOpen(false)
+      setActiveDossierId(null)
+    } else if (res.detected_kind === 'calendar') {
+      setCalendarOpen(true)
+      setNotesOpen(false)
+      setRadarOpen(false)
+      setActiveDossierId(null)
+    } else {
+      setNotesOpen(false)
+      setCalendarOpen(false)
+      setRadarOpen(false)
+      setActiveDossierId(null)
+    }
   }
 
   const handleDecide = async (goalId: string, decision: UserDecision) => {
@@ -487,6 +575,7 @@ export function App() {
                 setActiveDossierId(null)
                 setCalendarOpen(false)
                 setNotesOpen(false)
+                setRadarOpen(false)
                 setMobileTab('stage')
               }}
               className="shrink-0 text-2xl tracking-tight text-[#F4F2EC] sm:text-3xl"
@@ -519,12 +608,40 @@ export function App() {
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <LanguageToggle />
 
+            {/* Proactive Radar Hub (Watchers, Briefing, Bridges & Viral Lock) */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDossierId(null)
+                setCalendarOpen(false)
+                setNotesOpen(false)
+                setRadarTab('watchers')
+                setRadarOpen((v) => !v)
+                setMobileTab('stage')
+              }}
+              aria-label={t('radar')}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition sm:px-3 ${
+                radarOpen
+                  ? 'border-emerald-400/50 bg-emerald-400/18 text-emerald-100'
+                  : 'border-white/[0.1] bg-white/[0.03] text-zinc-200 hover:border-emerald-400/35 hover:text-emerald-100'
+              }`}
+            >
+              <Radar className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+              <span className="hidden sm:inline">{t('radar')}</span>
+              {watchers.filter((w) => w.status === 'active' || w.status === 'triggered').length > 0 && (
+                <span className="rounded-full bg-emerald-400/20 px-1.5 py-0.2 font-mono text-[10px] text-emerald-200">
+                  {watchers.filter((w) => w.status === 'active' || w.status === 'triggered').length}
+                </span>
+              )}
+            </button>
+
             {/* Quick Notes Toggle (1 tap on both mobile and desktop) */}
             <button
               type="button"
               onClick={() => {
                 setActiveDossierId(null)
                 setCalendarOpen(false)
+                setRadarOpen(false)
                 const next = !notesOpen
                 setNotesOpen(next)
                 setMobileTab('stage')
@@ -551,6 +668,7 @@ export function App() {
               onClick={() => {
                 setActiveDossierId(null)
                 setNotesOpen(false)
+                setRadarOpen(false)
                 const next = !calendarOpen
                 setCalendarOpen(next)
                 setMobileTab(next ? 'calendar' : 'stage')
@@ -690,8 +808,8 @@ export function App() {
           )}
         </AnimatePresence>
 
-        {/* Zero-Form Intent Bar */}
-        <IntentBar onDropIntent={handleDropIntent} />
+        {/* Zero-Form Intent Bar (with Voice + Snap-to-Agent Vision Camera) */}
+        <IntentBar onDropIntent={handleDropIntent} onSnapResult={handleSnapResult} />
 
         {/* Fresh Outcome Ready Banner */}
         <AnimatePresence>
@@ -755,8 +873,23 @@ export function App() {
 
         {/* Main Living Stage Grid */}
         <main className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 sm:gap-6 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_330px]">
-          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab === 'handled' && !selectedDossier && !calendarOpen && !notesOpen ? 'hidden lg:block' : ''}`}>
-            {notesOpen ? (
+          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab === 'handled' && !selectedDossier && !calendarOpen && !notesOpen && !radarOpen ? 'hidden lg:block' : ''}`}>
+            {radarOpen ? (
+              <ProactiveHub
+                user={user}
+                briefing={briefing}
+                briefingPrefs={briefingPrefs}
+                watchers={watchers}
+                initialTab={radarTab}
+                onBriefingChange={setBriefing}
+                onBriefingPrefsChange={setBriefingPrefs}
+                onWatchersChange={setWatchers}
+                onBack={() => {
+                  setRadarOpen(false)
+                  setMobileTab('stage')
+                }}
+              />
+            ) : notesOpen ? (
               <NotesWorkspace
                 notes={notes}
                 onNotesChange={setNotes}
@@ -790,6 +923,19 @@ export function App() {
               />
             ) : (
               <>
+                {/* Proactive Morning Audio Briefing Card */}
+                {!loading && (
+                  <BriefingCard
+                    briefing={briefing}
+                    prefs={briefingPrefs}
+                    onBriefingUpdated={setBriefing}
+                    onOpenRadar={() => {
+                      setRadarTab('briefing')
+                      setRadarOpen(true)
+                    }}
+                  />
+                )}
+
                 {/* Live Agent Working Strip (for non-mission goals) */}
                 <AnimatePresence>
                   {standaloneWorking.length > 0 && (
@@ -951,7 +1097,7 @@ export function App() {
           </section>
 
           {/* Right Rail: Quiet Handled Index, Live Pulse & Deferred */}
-          <div className={`min-w-0 ${mobileTab !== 'handled' || Boolean(selectedDossier) || calendarOpen || notesOpen ? 'hidden lg:block' : 'block'}`}>
+          <div className={`min-w-0 ${mobileTab !== 'handled' || Boolean(selectedDossier) || calendarOpen || notesOpen || radarOpen ? 'hidden lg:block' : 'block'}`}>
             <PulseRail
               key={mobileTab}
               initialTab="handled"
@@ -963,6 +1109,7 @@ export function App() {
                 setActiveDossierId(id)
                 setCalendarOpen(false)
                 setNotesOpen(false)
+                setRadarOpen(false)
                 setRecentHandledBanner(null)
                 setMobileTab('stage')
               }}
@@ -970,6 +1117,7 @@ export function App() {
                 void handleReopen(id)
                 setCalendarOpen(false)
                 setNotesOpen(false)
+                setRadarOpen(false)
                 setMobileTab('stage')
               }}
               onDelete={(id) => void handleDeleteGoal(id)}
@@ -990,10 +1138,11 @@ export function App() {
               setMobileTab('stage')
               setCalendarOpen(false)
               setNotesOpen(false)
+              setRadarOpen(false)
               setActiveDossierId(null)
             }}
             className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
-              mobileTab === 'stage' && !selectedDossier && !calendarOpen && !notesOpen
+              mobileTab === 'stage' && !selectedDossier && !calendarOpen && !notesOpen && !radarOpen
                 ? 'bg-amber-300/12 text-amber-200'
                 : 'text-zinc-400'
             }`}
@@ -1012,6 +1161,7 @@ export function App() {
             onClick={() => {
               setActiveDossierId(null)
               setNotesOpen(false)
+              setRadarOpen(false)
               setCalendarOpen(true)
               setMobileTab('calendar')
             }}
@@ -1056,10 +1206,11 @@ export function App() {
               setActiveDossierId(null)
               setCalendarOpen(false)
               setNotesOpen(false)
+              setRadarOpen(false)
               setMobileTab('handled')
             }}
             className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
-              mobileTab === 'handled' && !calendarOpen && !notesOpen
+              mobileTab === 'handled' && !calendarOpen && !notesOpen && !radarOpen
                 ? 'bg-emerald-400/12 text-emerald-200'
                 : 'text-zinc-400'
             }`}

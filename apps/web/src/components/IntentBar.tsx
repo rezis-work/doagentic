@@ -1,15 +1,22 @@
 import { useRef, useState } from 'react'
-import { ArrowUpRight, Eye, Paperclip, Sparkles, X, Zap } from 'lucide-react'
+import { ArrowUpRight, Camera, Eye, Loader2, Paperclip, Sparkles, X, Zap } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
-import { api, type AttachmentMeta, type AutonomyLevel } from '../api/client'
+import {
+  api,
+  type AttachmentMeta,
+  type AutonomyLevel,
+  type SnapMode,
+  type SnapResultResponse,
+} from '../api/client'
 import { useI18n } from '../i18n/LanguageContext'
 import { VoiceRecorderButton } from './VoiceRecorderButton'
 
 interface IntentBarProps {
   onDropIntent: (intent: string, autonomy: AutonomyLevel, attachments: AttachmentMeta[]) => Promise<void>
+  onSnapResult?: (res: SnapResultResponse) => void
 }
 
-export function IntentBar({ onDropIntent }: IntentBarProps) {
+export function IntentBar({ onDropIntent, onSnapResult }: IntentBarProps) {
   const { t } = useI18n()
   const [text, setText] = useState('')
   const [autonomy, setAutonomy] = useState<AutonomyLevel>('prep')
@@ -18,7 +25,12 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
   const [submitting, setSubmitting] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [voiceError, setVoiceError] = useState<string | null>(null)
+  const [snapFile, setSnapFile] = useState<File | null>(null)
+  const [snapPreviewUrl, setSnapPreviewUrl] = useState<string | null>(null)
+  const [snapMode, setSnapMode] = useState<SnapMode>('auto')
+  const [snapping, setSnapping] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const snapRef = useRef<HTMLInputElement>(null)
 
   const AUTONOMY_MODES = [
     { id: 'watch' as const, label: t('autonomy_watch'), hint: t('autonomy_watch_hint'), icon: Eye },
@@ -63,6 +75,41 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
     await submit(combined)
   }
 
+  const handlePickSnap = (files: FileList | null) => {
+    if (!files || files.length === 0) return
+    const file = files[0]
+    if (snapPreviewUrl) URL.revokeObjectURL(snapPreviewUrl)
+    setSnapFile(file)
+    setSnapPreviewUrl(URL.createObjectURL(file))
+    setVoiceError(null)
+  }
+
+  const clearSnap = () => {
+    if (snapPreviewUrl) URL.revokeObjectURL(snapPreviewUrl)
+    setSnapFile(null)
+    setSnapPreviewUrl(null)
+    if (snapRef.current) snapRef.current.value = ''
+  }
+
+  const submitSnap = async () => {
+    if (!snapFile || snapping) return
+    setSnapping(true)
+    setVoiceError(null)
+    try {
+      const res = await api.snapImage(snapFile, {
+        mode: snapMode,
+        instruction: text.trim(),
+      })
+      setText('')
+      clearSnap()
+      onSnapResult?.(res)
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : 'Vision Snap failed')
+    } finally {
+      setSnapping(false)
+    }
+  }
+
   return (
     <div
       onDragOver={(e) => {
@@ -95,6 +142,78 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
           placeholder={t('intent_placeholder')}
           className="w-full min-w-0 resize-none bg-transparent text-[15px] sm:text-base text-[#F4F2EC] placeholder:text-zinc-500 focus:outline-none leading-relaxed"
         />
+
+        <AnimatePresence>
+          {snapFile && snapPreviewUrl && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="mt-2.5 overflow-hidden rounded-xl border border-amber-300/30 bg-amber-300/[0.05] p-3"
+            >
+              <div className="flex flex-wrap items-center gap-3">
+                <img
+                  src={snapPreviewUrl}
+                  alt="Snap preview"
+                  className="h-14 w-14 shrink-0 rounded-lg border border-white/15 object-cover"
+                />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: 'auto', label: t('snap_mode_auto') },
+                        { id: 'note', label: t('snap_mode_note') },
+                        { id: 'calendar', label: t('snap_mode_calendar') },
+                        { id: 'mission', label: t('snap_mode_mission') },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSnapMode(m.id)}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                          snapMode === m.id
+                            ? 'bg-amber-300 text-[#0B0C0F]'
+                            : 'border border-white/10 bg-black/30 text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={snapping}
+                      onClick={() => void submitSnap()}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-3 py-1 text-xs font-semibold text-[#0B0C0F] transition hover:bg-emerald-300 disabled:opacity-50"
+                    >
+                      {snapping ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>{t('snap_analyzing')}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>{t('snap_send')}</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={snapping}
+                      onClick={clearSnap}
+                      className="rounded-full p-1 text-zinc-400 hover:text-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <AnimatePresence>
           {attachments.length > 0 && (
@@ -169,6 +288,26 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
                   setTimeout(() => setVoiceError(null), 5000)
                 }}
               />
+
+              <input
+                ref={snapRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => handlePickSnap(e.target.files)}
+              />
+              <button
+                type="button"
+                onClick={() => snapRef.current?.click()}
+                disabled={snapping}
+                title={t('snap_btn_title')}
+                aria-label={t('snap_btn_title')}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/[0.08] px-2.5 text-xs text-emerald-200 transition hover:border-emerald-400/50 hover:bg-emerald-400/[0.16] disabled:opacity-50 sm:h-auto sm:px-3 sm:py-1.5"
+              >
+                <Camera className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Snap</span>
+              </button>
 
               <input
                 ref={fileRef}

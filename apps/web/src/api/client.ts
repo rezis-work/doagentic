@@ -45,6 +45,21 @@ export type NoteCategory = QuickNote['category']
 export type NoteAccent = QuickNote['accent_color']
 export type CreateNotePayload = components['schemas']['CreateNoteRequest']
 export type UpdateNotePayload = components['schemas']['UpdateNoteRequest']
+export type BriefingPrefs = components['schemas']['BriefingPrefs']
+export type MorningBriefing = components['schemas']['MorningBriefing']
+export type VoiceName = 'nova' | 'alloy' | 'echo' | 'fable' | 'onyx' | 'shimmer'
+export type WatcherItem = components['schemas']['WatcherItem']
+export type WatcherCheckResponse = components['schemas']['WatcherCheckResponse']
+export type SnapMode = 'auto' | 'note' | 'calendar' | 'mission'
+export type SnapResultResponse = components['schemas']['SnapResultResponse']
+export type CalendarFeedUrlResponse = components['schemas']['CalendarFeedUrlResponse']
+export type TelegramStatusResponse = components['schemas']['TelegramStatusResponse']
+export type TelegramLinkCodeResponse = components['schemas']['TelegramLinkCodeResponse']
+export type CreateShareResponse = components['schemas']['CreateShareResponse']
+export type PublicShareResponse = components['schemas']['PublicShareResponse']
+export type CreatePublicLockResponse = components['schemas']['CreatePublicLockResponse']
+export type PublicLockInfoResponse = components['schemas']['PublicLockInfoResponse']
+export type PublicLockAttemptResponse = components['schemas']['PublicLockAttemptResponse']
 export type AutonomyLevel = Goal['autonomy']
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
@@ -438,6 +453,145 @@ export const api = {
   deleteNote: (noteId: string) =>
     request<{ status: string; id: string }>(`/api/notes/${noteId}`, {
       method: 'DELETE',
+    }),
+
+  // Proactive Morning Audio Briefing
+  getBriefing: () => request<{ briefing: MorningBriefing | null; prefs: BriefingPrefs }>('/api/briefing'),
+
+  generateBriefing: () =>
+    request<MorningBriefing>('/api/briefing/generate', {
+      method: 'POST',
+    }),
+
+  updateBriefingPrefs: (payload: Partial<BriefingPrefs>) =>
+    request<BriefingPrefs>('/api/briefing/prefs', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  // Autonomous Watchers
+  listWatchers: () => request<{ watchers: WatcherItem[] }>('/api/watchers'),
+
+  createWatcher: (payload: {
+    condition_prompt: string
+    target_url?: string
+    cadence_hours?: number
+    check_now?: boolean
+  }) =>
+    request<WatcherCheckResponse>('/api/watchers', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        lang: getStoredLang(),
+      }),
+    }),
+
+  checkWatcherNow: (watcherId: string) =>
+    request<WatcherCheckResponse>(`/api/watchers/${watcherId}/check`, {
+      method: 'POST',
+    }),
+
+  updateWatcher: (
+    watcherId: string,
+    payload: { status?: 'active' | 'triggered' | 'paused'; cadence_hours?: number },
+  ) =>
+    request<WatcherItem>(`/api/watchers/${watcherId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteWatcher: (watcherId: string) =>
+    request<{ status: string; id: string }>(`/api/watchers/${watcherId}`, {
+      method: 'DELETE',
+    }),
+
+  // Multi-Modal: Snap-to-Agent (Vision)
+  snapImage: async (
+    file: File,
+    opts?: { mode?: SnapMode; instruction?: string },
+  ): Promise<SnapResultResponse> => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('mode', opts?.mode || 'auto')
+    fd.append('instruction', opts?.instruction || '')
+    fd.append('lang', getStoredLang())
+    fd.append(
+      'timezone_name',
+      Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
+    )
+    return request<SnapResultResponse>('/api/snap', {
+      method: 'POST',
+      body: fd,
+    })
+  },
+
+  // Multi-Modal: Agent Talks Back (OpenAI TTS MP3 Blob)
+  speakText: async (text: string, voice: VoiceName = 'nova', isPublicGate = false): Promise<Blob> => {
+    const endpoint = isPublicGate ? '/api/auth/prompt/speak' : '/api/voice/speak'
+    const res = await fetch(`${API_BASE}${endpoint}`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ text, voice }),
+    })
+    if (res.status === 401) throw new UnauthorizedError()
+    if (!res.ok) {
+      throw new Error(`Speech HTTP ${res.status}`)
+    }
+    return res.blob()
+  },
+
+  // External Loops: Live Calendar .ics Feed & Telegram Bridge
+  getCalendarFeedUrl: () => request<CalendarFeedUrlResponse>('/api/calendar/feed-url'),
+
+  rotateCalendarFeedUrl: () =>
+    request<CalendarFeedUrlResponse>('/api/calendar/feed-url/rotate', {
+      method: 'POST',
+    }),
+
+  getTelegramStatus: () => request<TelegramStatusResponse>('/api/integrations/telegram/status'),
+
+  createTelegramLinkCode: () =>
+    request<TelegramLinkCodeResponse>('/api/integrations/telegram/link-code', {
+      method: 'POST',
+    }),
+
+  unlinkTelegram: () =>
+    request<{ status: string }>('/api/integrations/telegram/unlink', {
+      method: 'POST',
+    }),
+
+  // Growth & Viral: 1-Tap Shareable Dossiers & Notes
+  createShare: (kind: 'note' | 'dossier', source_id: string) =>
+    request<CreateShareResponse>('/api/share', {
+      method: 'POST',
+      body: JSON.stringify({ kind, source_id }),
+    }),
+
+  getPublicShare: (slug: string) =>
+    request<PublicShareResponse>(`/api/public/share/${encodeURIComponent(slug)}`),
+
+  // Growth & Viral: "Try to Crack My AI Lock" Game
+  createPublicLock: (payload: {
+    creator_name: string
+    title: string
+    teaser?: string
+    secret_prompt: string
+  }) =>
+    request<CreatePublicLockResponse>('/api/public/locks', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, lang: getStoredLang() }),
+    }),
+
+  getPublicLock: (slug: string) =>
+    request<PublicLockInfoResponse>(`/api/public/locks/${encodeURIComponent(slug)}`),
+
+  attemptPublicLock: (
+    slug: string,
+    payload: { challenge_id: string; attempt: string; player_name?: string },
+  ) =>
+    request<PublicLockAttemptResponse>(`/api/public/locks/${encodeURIComponent(slug)}/attempt`, {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, lang: getStoredLang() }),
     }),
 
   eventsUrl: () => {
