@@ -1,3 +1,4 @@
+import calendar as py_calendar
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -57,7 +58,9 @@ def _format_reminder_label(mins: int, lang: str) -> str:
 
 class CalendarCreateOp(BaseModel):
     title: str
-    starts_at_iso: str = Field(description="ISO-8601 datetime with timezone offset, e.g. 2026-04-20T15:00:00+04:00")
+    starts_at_iso: str = Field(
+        description="ISO-8601 datetime of the FIRST occurrence with timezone offset, e.g. 2026-04-20T15:00:00+04:00"
+    )
     ends_at_iso: str | None = None
     notes: str = ""
     location: str = ""
@@ -65,6 +68,28 @@ class CalendarCreateOp(BaseModel):
     remind_before_mins: list[int] | None = Field(
         default=None,
         description="Minutes before event to send push alert, e.g. [60, 0] for 1h before and at exact time. Null = use user defaults.",
+    )
+    repeat: Literal["none", "daily", "weekdays", "weekly", "monthly"] = Field(
+        default="none",
+        description=(
+            "Use native recurrence instead of manually listing many dates! "
+            "'daily' = every consecutive calendar day, 'weekdays' = Mon-Fri, "
+            "'weekly' = same weekday every week, 'monthly' = same day every month."
+        ),
+    )
+    repeat_count: int = Field(
+        default=1,
+        ge=1,
+        le=60,
+        description=(
+            "Number of occurrences to generate when repeat != 'none' (max 60). "
+            "Default to 30 for 'every day', 20 for 'every weekday', 8 for 'every week', 6 for 'every month' "
+            "unless the user specifies a different duration/count."
+        ),
+    )
+    repeat_until_iso: str | None = Field(
+        default=None,
+        description="Optional ISO-8601 end date/datetime if user said 'until Friday', 'for this month', etc.",
     )
 
 
@@ -98,9 +123,104 @@ class CalendarPrefsPatch(BaseModel):
 class CalendarAgentPlan(BaseModel):
     create: list[CalendarCreateOp] = Field(default_factory=list)
     update: list[CalendarUpdateOp] = Field(default_factory=list)
-    delete_ids: list[str] = Field(default_factory=list)
+    delete_ids: list[str] = Field(
+        default_factory=list,
+        description="Specific event IDs to delete.",
+    )
+    delete_matching_titles: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Case-insensitive title substrings to bulk-delete ALL matching existing scheduled events "
+            "(use this when replacing/fixing a recurring series or removing all events of a topic!)."
+        ),
+    )
+    delete_all_scheduled: bool = Field(
+        default=False,
+        description="Set True ONLY if the user explicitly asks to clear/wipe their entire schedule.",
+    )
     prefs_patch: CalendarPrefsPatch | None = None
     agent_reply: str = Field(description="Concise 1-2 sentence reply confirming what the agent did.")
+
+
+def _add_months_local(dt_local: datetime, months: int, tz: ZoneInfo) -> datetime:
+    m0 = dt_local.month - 1 + months
+    year = dt_local.year + m0 // 12
+    month = (m0 % 12) + 1
+    max_day = py_calendar.monthrange(year, month)[1]
+    day = min(dt_local.day, max_day)
+    return datetime(
+        year, month, day, dt_local.hour, dt_local.minute, dt_local.second, tzinfo=tz
+    )
+
+
+def _expand_recurrence(
+    start_utc: datetime,
+    duration: timedelta,
+    repeat: Literal["none", "daily", "weekdays", "weekly", "monthly"],
+    repeat_count: int,
+    repeat_until_utc: datetime | None,
+    tz: ZoneInfo,
+) -> list[tuple[datetime, datetime]]:
+    """Deterministically expand a recurring rule in the user's local timezone (DST-safe)."""
+    if repeat == "none":
+        return [(start_utc, start_utc + duration)]
+
+    max_items = max(1, min(60, int(repeat_count or 1)))
+    if repeat_until_utc is not None and repeat_count <= 1:
+        max_items = 60
+
+    start_local = start_utc.astimezone(tz)
+    results: list[tuple[datetime, datetime]] = []
+
+    if repeat == "daily":
+        for i in range(max_items):
+            cur_date = start_local.date() + timedelta(days=i)
+            cur_local = datetime(
+                cur_date.year, cur_date.month, cur_date.day,
+                start_local.hour, start_local.minute, start_local.second,
+                tzinfo=tz,
+            )
+            cur_utc = cur_local.astimezone(timezone.utc)
+            if repeat_until_utc and cur_utc > repeat_until_utc:
+                break
+            results.append((cur_utc, cur_utc + duration))
+    elif repeat == "weekdays":
+        day_offset = 0
+        while len(results) < max_items and day_offset < 120:
+            cur_date = start_local.date() + timedelta(days=day_offset)
+            day_offset += 1
+            if cur_date.weekday() >= 5:  # Skip Saturday (5) & Sunday (6)
+                continue
+            cur_local = datetime(
+                cur_date.year, cur_date.month, cur_date.day,
+                start_local.hour, start_local.minute, start_local.second,
+                tzinfo=tz,
+            )
+            cur_utc = cur_local.astimezone(timezone.utc)
+            if repeat_until_utc and cur_utc > repeat_until_utc:
+                break
+            results.append((cur_utc, cur_utc + duration))
+    elif repeat == "weekly":
+        for i in range(max_items):
+            cur_date = start_local.date() + timedelta(weeks=i)
+            cur_local = datetime(
+                cur_date.year, cur_date.month, cur_date.day,
+                start_local.hour, start_local.minute, start_local.second,
+                tzinfo=tz,
+            )
+            cur_utc = cur_local.astimezone(timezone.utc)
+            if repeat_until_utc and cur_utc > repeat_until_utc:
+                break
+            results.append((cur_utc, cur_utc + duration))
+    elif repeat == "monthly":
+        for i in range(max_items):
+            cur_local = _add_months_local(start_local, i, tz)
+            cur_utc = cur_local.astimezone(timezone.utc)
+            if repeat_until_utc and cur_utc > repeat_until_utc:
+                break
+            results.append((cur_utc, cur_utc + duration))
+
+    return results or [(start_utc, start_utc + duration)]
 
 
 class AutoExtractEvent(BaseModel):
@@ -146,11 +266,11 @@ async def run_calendar_agent_command(
 
     tz = _safe_tz(prefs.timezone)
     now_local = datetime.now(tz)
-    existing = await db.list_calendar_events(user_id)
+    existing = await db.list_calendar_events(user_id, limit=250)
 
     events_ctx = "\n".join(
         f"- id={e.id} | title={e.title} | starts={e.starts_at.astimezone(tz).isoformat()} | status={e.status} | reminders={e.remind_before_mins} | loc={e.location}"
-        for e in existing[:40]
+        for e in existing[:120]
     ) or "(no events yet)"
 
     lang_rule = (
@@ -161,26 +281,31 @@ async def run_calendar_agent_command(
 
     prompt = f"""You are the user's Agentic Calendar & Push Notification Assistant inside `do.`.
 Current local date & time: {now_local.isoformat()} (weekday: {now_local.strftime('%A')}, timezone: {prefs.timezone}).
+NOTE: Dates are strictly ISO-8601 `YYYY-MM-DDTHH:MM:SS{now_local.strftime('%z')}` (year={now_local.year}, month={now_local.month:02d}, day={now_local.day:02d}). NEVER swap month and day!
 
 Current user notification preferences:
 - default_reminders (minutes before event): {prefs.default_reminders}  (60 = 1 hour before, 0 = exact moment of event)
 - push_enabled: {prefs.push_enabled}
 - quiet_hours: {prefs.quiet_hours_start} to {prefs.quiet_hours_end}
 
-Existing calendar events:
+Existing calendar events ({len(existing)} total):
 {events_ctx}
 
 User instruction:
 "{instruction}"
 
 Rules:
-1. If the user asks to schedule, add, or remind them about something, emit one or more items in `create` with exact ISO-8601 datetimes including the local offset ({now_local.strftime('%z')}).
+1. RECURRENCE (CRITICAL):
+   - When the user asks for a recurring event ("every day", "daily", "ყოველდღე", "every weekday", "every week", "every month"), emit ONE `CalendarCreateOp` with the FIRST occurrence's `starts_at_iso` and set `repeat` (`daily` | `weekdays` | `weekly` | `monthly`) and `repeat_count` (e.g. `30` for "every day", `7` for "every day this week", `20` for "every weekday", `8` for "every week", `6` for "every month") or `repeat_until_iso`.
+   - Do NOT manually list 10–30 separate dates when `repeat` handles it cleanly!
    - If the user mentions only a day without a time, pick a sensible daytime hour (e.g. 10:00 for tasks/errands, 19:00 for dinners).
-   - If the user specifies custom reminders for that event (e.g. "remind me 30 mins before and at start"), set `remind_before_mins: [30, 0]`. Otherwise leave `remind_before_mins: null` so it inherits `default_reminders`.
-2. If the user asks to reschedule, rename, change reminders on, or mark done an existing event, emit `update` referencing its exact `event_id`.
-3. If the user asks to remove/cancel an event, put its `event_id` in `delete_ids`.
-4. If the user asks to configure how push notifications work (e.g. "always remind me 1 hour before and at the exact time", "add a 15 minute warning too", "quiet hours 11pm to 8am", "pause push notifications", "enable notifications"), fill `prefs_patch`. Set `apply_to_existing_upcoming: true` if they want existing scheduled events updated too.
-5. If the user just asks a question about their schedule ("what do I have tomorrow?"), make no mutations and answer clearly in `agent_reply`.
+   - If the user specifies custom reminders for that event, set `remind_before_mins`; otherwise leave `null` so it inherits `default_reminders`.
+2. CORRECTIONS / REPLACEMENTS / CLEANUP (CRITICAL):
+   - If the user is correcting, fixing, or replacing previously scheduled events (e.g. "no, I meant every day not every month", "fix those", "change all of them to 10am", "redo it", "delete the wrong ones I had before"), you MUST remove ALL old/wrong matching events FIRST by putting their IDs in `delete_ids` AND/OR putting their common title substring in `delete_matching_titles`! NEVER leave old wrong events behind alongside new ones!
+   - If the user asks to remove/cancel an event or series, put exact IDs in `delete_ids` or the series title in `delete_matching_titles` (or `delete_all_scheduled: true` ONLY if they ask to clear the entire calendar).
+3. Single-event edits (reschedule/rename/mark done): use `update` with the exact `event_id`.
+4. Notification preferences ("remind me 1 hour before and at exact time", "add 15 min warning", "quiet hours 23:00 to 08:00", "mute/unmute push"): fill `prefs_patch` (and set `apply_to_existing_upcoming: true` if they want existing upcoming events updated too).
+5. Schedule questions ("what do I have tomorrow?"): make no mutations and answer clearly in `agent_reply`.
 6. {lang_rule}
 """
 
@@ -225,27 +350,36 @@ Rules:
                             remind_before_mins=prefs.default_reminders,
                         )
 
-    created_count = 0
-    for c in plan.create[:10]:
-        start_dt = _parse_iso_dt(c.starts_at_iso, tz)
-        if not start_dt:
-            continue
-        end_dt = _parse_iso_dt(c.ends_at_iso, tz) or (start_dt + timedelta(hours=1))
-        await db.create_calendar_event(
-            user_id,
-            title=c.title,
-            starts_at=start_dt,
-            ends_at=end_dt,
-            notes=c.notes,
-            location=c.location,
-            all_day=c.all_day,
-            source="agent",
-            remind_before_mins=c.remind_before_mins,
-        )
-        created_count += 1
+    # 1. Execute ALL deletions FIRST (explicit IDs + title-matched bulk deletes + clear-all)
+    ids_to_delete: set[str] = set(plan.delete_ids[:250])
+    if plan.delete_all_scheduled:
+        for ev in existing:
+            if ev.status == "scheduled":
+                ids_to_delete.add(ev.id)
+    if plan.delete_matching_titles:
+        needles = [s.strip().lower() for s in plan.delete_matching_titles if s and s.strip()]
+        for ev in existing:
+            low_title = ev.title.lower()
+            if any(n in low_title for n in needles):
+                ids_to_delete.add(ev.id)
 
+    deleted_count = 0
+    for del_id in ids_to_delete:
+        if await db.delete_calendar_event(del_id, user_id):
+            deleted_count += 1
+
+    # Track remaining (title, starts_at_epoch_min) to guarantee zero duplicate creations
+    remaining_keys: set[tuple[str, int]] = {
+        (ev.title.strip().lower(), int(ev.starts_at.timestamp() // 60))
+        for ev in existing
+        if ev.id not in ids_to_delete
+    }
+
+    # 2. Execute updates on non-deleted events
     updated_count = 0
-    for u in plan.update[:10]:
+    for u in plan.update[:60]:
+        if u.event_id in ids_to_delete:
+            continue
         start_dt = _parse_iso_dt(u.starts_at_iso, tz) if u.starts_at_iso else None
         end_dt = _parse_iso_dt(u.ends_at_iso, tz) if u.ends_at_iso else None
         res = await db.update_calendar_event(
@@ -262,12 +396,47 @@ Rules:
         if res:
             updated_count += 1
 
-    deleted_count = 0
-    for del_id in plan.delete_ids[:10]:
-        if await db.delete_calendar_event(del_id, user_id):
-            deleted_count += 1
+    # 3. Execute creations (with deterministic recurrence expansion + dedupe)
+    created_count = 0
+    for c in plan.create[:20]:
+        start_dt = _parse_iso_dt(c.starts_at_iso, tz)
+        if not start_dt:
+            continue
+        end_dt = _parse_iso_dt(c.ends_at_iso, tz) or (start_dt + timedelta(hours=1))
+        duration = max(timedelta(minutes=15), end_dt - start_dt)
+        until_dt = _parse_iso_dt(c.repeat_until_iso, tz) if c.repeat_until_iso else None
+        if until_dt and until_dt.hour == 0 and until_dt.minute == 0:
+            until_dt = until_dt + timedelta(hours=23, minutes=59)
 
-    latest_events = await db.list_calendar_events(user_id)
+        occurrences = _expand_recurrence(
+            start_dt,
+            duration,
+            c.repeat,
+            c.repeat_count,
+            until_dt,
+            tz,
+        )
+        for occ_start, occ_end in occurrences:
+            if created_count >= 65:
+                break
+            dedupe_key = (c.title.strip().lower(), int(occ_start.timestamp() // 60))
+            if dedupe_key in remaining_keys:
+                continue
+            remaining_keys.add(dedupe_key)
+            await db.create_calendar_event(
+                user_id,
+                title=c.title,
+                starts_at=occ_start,
+                ends_at=occ_end,
+                notes=c.notes,
+                location=c.location,
+                all_day=c.all_day,
+                source="agent",
+                remind_before_mins=c.remind_before_mins,
+            )
+            created_count += 1
+
+    latest_events = await db.list_calendar_events(user_id, limit=250)
     await event_bus.publish(
         user_id,
         "calendar.updated",

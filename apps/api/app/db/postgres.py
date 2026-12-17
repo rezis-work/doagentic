@@ -1332,7 +1332,7 @@ class Database:
             assert row is not None
             return self._row_to_calendar_event(row)
 
-    async def list_calendar_events(self, user_id: str, limit: int = 120) -> list[CalendarEvent]:
+    async def list_calendar_events(self, user_id: str, limit: int = 250) -> list[CalendarEvent]:
         assert self.pool is not None
         async with self.pool.connection() as conn:
             cur = await conn.execute(
