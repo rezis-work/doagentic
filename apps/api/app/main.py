@@ -933,6 +933,7 @@ async def auth_prompt_register(
         token=raw_token,
         user=user,
         agent_code=backup_code,
+        saved_secret_prompt=rule_text,
         agent_reply=(
             f"@{handle} მზადაა! {agent_name} დაიმახსოვრა შენი AI საიდუმლო წესი ({classification.summary_hint}). აწი მხოლოდ შენ შეგიძლია შეხვიდე."
             if is_ka
@@ -1028,6 +1029,7 @@ async def auth_prompt_voice_register(
         user=user,
         agent_code=backup_code,
         transcript=transcript,
+        saved_secret_prompt=rule_text,
         detected_language="ka" if is_ka else "en",
         agent_reply=(
             f"@{handle} შექმნილია! {agent_name} დაიმახსოვრა შენი საიდუმლო წესი ({classification.summary_hint})."
@@ -1246,6 +1248,27 @@ async def auth_prompt_verify_voice(
     )
 
 
+@app.get("/api/auth/prompt", response_model=UpdateSecretPromptResponse)
+async def auth_get_secret_prompt(
+    user: UserProfile = Depends(get_current_user),
+) -> UpdateSecretPromptResponse:
+    """Owner-only read of their own decrypted Living Secret Prompt so they can inspect or refine it."""
+    rec = await db.get_user_record_by_handle(user.handle) if user.handle else None
+    decrypted = ""
+    if rec and rec.get("secret_prompt_enc"):
+        try:
+            decrypted = decrypt_secret_prompt(str(rec["secret_prompt_enc"]))
+        except Exception:
+            decrypted = ""
+    return UpdateSecretPromptResponse(
+        handle=user.handle,
+        secret_prompt=decrypted,
+        secret_prompt_mode=user.secret_prompt_mode,
+        summary_hint="",
+        agent_reply="",
+    )
+
+
 @app.patch("/api/auth/prompt", response_model=UpdateSecretPromptResponse)
 async def auth_update_secret_prompt(
     payload: UpdateSecretPromptRequest,
@@ -1284,6 +1307,7 @@ async def auth_update_secret_prompt(
     final_handle = updated.handle if updated else user.handle
     return UpdateSecretPromptResponse(
         handle=final_handle,
+        secret_prompt=rule_text,
         secret_prompt_mode=classification.mode,
         summary_hint=classification.summary_hint,
         agent_reply=(

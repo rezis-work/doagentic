@@ -191,6 +191,8 @@ export const api = {
     })
   },
 
+  getSecretPrompt: () => request<UpdateSecretPromptResponse>('/api/auth/prompt'),
+
   updateSecretPrompt: (secret_prompt: string, handle?: string) =>
     request<UpdateSecretPromptResponse>('/api/auth/prompt', {
       method: 'PATCH',

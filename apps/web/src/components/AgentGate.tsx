@@ -432,6 +432,17 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                   </p>
                 )}
 
+                {minted.saved_secret_prompt && (
+                  <div className="mt-4 rounded-xl border border-amber-300/20 bg-amber-300/[0.05] p-3.5 text-left">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-amber-200/80">
+                      {t('lp_rule_label')}
+                    </p>
+                    <p className="mt-1 break-words text-xs leading-relaxed text-[#F4F2EC]">
+                      “{minted.saved_secret_prompt}”
+                    </p>
+                  </div>
+                )}
+
                 <p className="mt-4 text-[11px] text-zinc-400">{t('lp_backup_note')}</p>
                 <div className="mt-2 flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0B0C0F] px-4 py-3">
                   <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-300" />

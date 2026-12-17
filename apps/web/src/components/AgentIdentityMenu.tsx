@@ -93,8 +93,18 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
       <button
         type="button"
         onClick={() => {
-          setOpen((v) => !v)
+          const next = !open
+          setOpen(next)
           setErrorMsg(null)
+          if (next && !promptInput) {
+            api
+              .getSecretPrompt()
+              .then((res) => {
+                if (res.secret_prompt) setPromptInput(res.secret_prompt)
+                if (res.handle) setCurrentHandle(res.handle)
+              })
+              .catch(() => {})
+          }
         }}
         className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#13151B] px-3 py-1.5 text-xs font-medium text-[#F4F2EC] transition hover:border-amber-300/35"
       >

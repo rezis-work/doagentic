@@ -408,6 +408,7 @@ class AwakenAgentResponse(BaseModel):
     agent_code: str
     agent_reply: str
     transcript: str = ""
+    saved_secret_prompt: str = ""
     detected_language: LangCode = "en"
 
 
@@ -472,6 +473,7 @@ class UpdateSecretPromptRequest(BaseModel):
 
 class UpdateSecretPromptResponse(BaseModel):
     handle: str | None = None
+    secret_prompt: str = ""
     secret_prompt_mode: Literal["challenge", "direct"] = "direct"
     summary_hint: str = ""
     agent_reply: str

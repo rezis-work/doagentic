@@ -210,7 +210,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Auth Get Secret Prompt
+         * @description Owner-only read of their own decrypted Living Secret Prompt so they can inspect or refine it.
+         */
+        get: operations["auth_get_secret_prompt_api_auth_prompt_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -956,6 +960,11 @@ export interface components {
              * @default
              */
             transcript: string;
+            /**
+             * Saved Secret Prompt
+             * @default
+             */
+            saved_secret_prompt: string;
             /**
              * Detected Language
              * @default en
@@ -2008,6 +2017,11 @@ export interface components {
             /** Handle */
             handle?: string | null;
             /**
+             * Secret Prompt
+             * @default
+             */
+            secret_prompt: string;
+            /**
              * Secret Prompt Mode
              * @default direct
              * @enum {string}
@@ -2458,6 +2472,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_get_secret_prompt_api_auth_prompt_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateSecretPromptResponse"];
                 };
             };
         };
