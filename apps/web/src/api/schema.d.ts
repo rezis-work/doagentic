@@ -434,6 +434,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Calendar */
+        get: operations["get_calendar_api_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Calendar Agent Command */
+        post: operations["calendar_agent_command_api_calendar_agent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Calendar Event */
+        delete: operations["remove_calendar_event_api_calendar_events__event_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Calendar Event */
+        patch: operations["patch_calendar_event_api_calendar_events__event_id__patch"];
+        trace?: never;
+    };
+    "/api/calendar/prefs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Calendar Prefs */
+        patch: operations["patch_calendar_prefs_api_calendar_prefs_patch"];
+        trace?: never;
+    };
+    "/api/push/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Push Status */
+        get: operations["get_push_status_api_push_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/push/subscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Subscribe Push */
+        post: operations["subscribe_push_api_push_subscribe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/push/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unsubscribe Push */
+        post: operations["unsubscribe_push_api_push_unsubscribe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/push/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Test Push */
+        post: operations["send_test_push_api_push_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -702,6 +839,149 @@ export interface components {
             resumed_goal?: components["schemas"]["GoalResponse"] | null;
             /** Agent Reply */
             agent_reply: string;
+        };
+        /** CalendarAgentCommandRequest */
+        CalendarAgentCommandRequest: {
+            /** Instruction */
+            instruction: string;
+            /** Timezone */
+            timezone?: string | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** CalendarAgentCommandResponse */
+        CalendarAgentCommandResponse: {
+            /** Agent Reply */
+            agent_reply: string;
+            /** Events */
+            events: components["schemas"]["CalendarEvent"][];
+            prefs: components["schemas"]["CalendarPrefs"];
+            /**
+             * Created Count
+             * @default 0
+             */
+            created_count: number;
+            /**
+             * Updated Count
+             * @default 0
+             */
+            updated_count: number;
+            /**
+             * Deleted Count
+             * @default 0
+             */
+            deleted_count: number;
+            /**
+             * Prefs Updated
+             * @default false
+             */
+            prefs_updated: boolean;
+        };
+        /** CalendarEvent */
+        CalendarEvent: {
+            /** Id */
+            id: string;
+            /** Goal Id */
+            goal_id?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Location
+             * @default
+             */
+            location: string;
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /** Ends At */
+            ends_at?: string | null;
+            /**
+             * All Day
+             * @default false
+             */
+            all_day: boolean;
+            /**
+             * Status
+             * @default scheduled
+             * @enum {string}
+             */
+            status: "scheduled" | "done" | "cancelled";
+            /**
+             * Source
+             * @default agent
+             * @enum {string}
+             */
+            source: "agent" | "user";
+            /** Remind Before Mins */
+            remind_before_mins?: number[];
+            /** Sent Reminders */
+            sent_reminders?: number[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** CalendarPrefs */
+        CalendarPrefs: {
+            /** Default Reminders */
+            default_reminders?: number[];
+            /**
+             * Timezone
+             * @default Asia/Tbilisi
+             */
+            timezone: string;
+            /** Quiet Hours Start */
+            quiet_hours_start?: number | null;
+            /** Quiet Hours End */
+            quiet_hours_end?: number | null;
+            /**
+             * Push Enabled
+             * @default true
+             */
+            push_enabled: boolean;
+            /**
+             * Agent Note
+             * @default
+             */
+            agent_note: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** CalendarSnapshotResponse */
+        CalendarSnapshotResponse: {
+            /** Events */
+            events: components["schemas"]["CalendarEvent"][];
+            prefs: components["schemas"]["CalendarPrefs"];
+            /**
+             * Push Subscriptions Count
+             * @default 0
+             */
+            push_subscriptions_count: number;
+            /**
+             * Vapid Public Key
+             * @default
+             */
+            vapid_public_key: string;
         };
         /** ChoiceCardPayload */
         ChoiceCardPayload: {
@@ -1166,6 +1446,51 @@ export interface components {
              */
             eta?: string | null;
         };
+        /** PushStatusResponse */
+        PushStatusResponse: {
+            /** Vapid Public Key */
+            vapid_public_key: string;
+            /** Subscriptions Count */
+            subscriptions_count: number;
+            /** Push Enabled */
+            push_enabled: boolean;
+        };
+        /** PushSubscribeRequest */
+        PushSubscribeRequest: {
+            /** Endpoint */
+            endpoint: string;
+            /** P256Dh */
+            p256dh: string;
+            /** Auth */
+            auth: string;
+            /**
+             * User Agent
+             * @default
+             */
+            user_agent: string;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+            /** Timezone */
+            timezone?: string | null;
+        };
+        /** PushTestResponse */
+        PushTestResponse: {
+            /** Sent */
+            sent: number;
+            /** Failed */
+            failed: number;
+            /** Message */
+            message: string;
+        };
+        /** PushUnsubscribeRequest */
+        PushUnsubscribeRequest: {
+            /** Endpoint */
+            endpoint: string;
+        };
         /** RotateCodeRequest */
         RotateCodeRequest: {
             /** Custom Code */
@@ -1187,6 +1512,9 @@ export interface components {
             /** Memories */
             memories: components["schemas"]["MemoryItem"][];
             wallet: components["schemas"]["TokenWallet"];
+            /** Calendar Events */
+            calendar_events?: components["schemas"]["CalendarEvent"][];
+            calendar_prefs?: components["schemas"]["CalendarPrefs"] | null;
             /**
              * Storage Mode
              * @enum {string}
@@ -1252,6 +1580,38 @@ export interface components {
              * @enum {string}
              */
             autonomy: "watch" | "prep" | "handle";
+        };
+        /** UpdateCalendarEventRequest */
+        UpdateCalendarEventRequest: {
+            /** Title */
+            title?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Location */
+            location?: string | null;
+            /** Starts At */
+            starts_at?: string | null;
+            /** Ends At */
+            ends_at?: string | null;
+            /** Status */
+            status?: ("scheduled" | "done" | "cancelled") | null;
+            /** Remind Before Mins */
+            remind_before_mins?: number[] | null;
+        };
+        /** UpdateCalendarPrefsRequest */
+        UpdateCalendarPrefsRequest: {
+            /** Default Reminders */
+            default_reminders?: number[] | null;
+            /** Timezone */
+            timezone?: string | null;
+            /** Quiet Hours Start */
+            quiet_hours_start?: number | null;
+            /** Quiet Hours End */
+            quiet_hours_end?: number | null;
+            /** Push Enabled */
+            push_enabled?: boolean | null;
+            /** Agent Note */
+            agent_note?: string | null;
         };
         /** UserDecisionRequest */
         UserDecisionRequest: {
@@ -2011,6 +2371,266 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_calendar_api_calendar_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSnapshotResponse"];
+                };
+            };
+        };
+    };
+    calendar_agent_command_api_calendar_agent_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarAgentCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarAgentCommandResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_calendar_event_api_calendar_events__event_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_calendar_event_api_calendar_events__event_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCalendarEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarEvent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_calendar_prefs_api_calendar_prefs_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCalendarPrefsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarPrefs"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_push_status_api_push_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushStatusResponse"];
+                };
+            };
+        };
+    };
+    subscribe_push_api_push_subscribe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSubscribeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unsubscribe_push_api_push_unsubscribe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushUnsubscribeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_test_push_api_push_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushTestResponse"];
                 };
             };
         };

@@ -198,6 +198,44 @@ export const translations = {
     voice_auto_delegate: 'Auto-send',
     voice_mic_error: 'Allow microphone access to speak to your agent.',
     voice_nudge_title: 'Steer this card by voice',
+
+    // Agentic Calendar & Push Alerts
+    calendar: 'Calendar',
+    calendar_title: 'Agentic Calendar',
+    calendar_subtitle:
+      'Your agent automatically schedules timed todos here and alerts your phone & browser.',
+    calendar_prompt_ph:
+      'Tell your agent to schedule, reschedule, or configure alerts (e.g. "Dentist tomorrow 3pm" or "Remind me 1h & 15m before, quiet 23:00–08:00")...',
+    calendar_ask_agent: 'Run',
+    calendar_running: 'Updating…',
+    calendar_empty:
+      'No scheduled events yet. Drop any timed todo on Stage or tell your agent above — it schedules automatically.',
+    calendar_all_upcoming: 'All upcoming',
+    calendar_clear_day: 'Show all',
+    calendar_today: 'Today',
+    calendar_tomorrow: 'Tomorrow',
+    calendar_upcoming: 'Upcoming',
+    calendar_past: 'Completed / Past',
+    calendar_agent_scheduled: 'Agent',
+    calendar_user_scheduled: 'You',
+    calendar_default_alerts: 'Default alerts:',
+    calendar_quiet_hours: 'Quiet:',
+    calendar_alert_at_start: 'At time',
+    calendar_alert_sent: 'Sent',
+    calendar_quick_1: 'Remind me 1h before & at start',
+    calendar_quick_2: 'Add 15m warning + quiet 23:00–08:00',
+    calendar_quick_3: 'Schedule focus block tomorrow 10am',
+    push_enable_btn: 'Enable Phone & Browser Push',
+    push_active: 'Push active on this device',
+    push_disable: 'Turn off',
+    push_test_btn: 'Test push',
+    push_ios_tip:
+      'On iPhone: tap Share → Add to Home Screen first, then open from your Home Screen to enable native push alerts.',
+    push_denied_tip:
+      'Notifications are blocked in browser settings — allow them for toagentic.vercel.app to receive phone alerts.',
+    push_unsupported: 'Web Push is not supported in this browser.',
+    push_devices_suffix: 'device(s) linked',
+    calendar_ics: '.ics',
   },
 
   ka: {
@@ -397,6 +435,44 @@ export const translations = {
     voice_auto_delegate: 'ავტო-გაგზავნა',
     voice_mic_error: 'დაუშვი მიკროფონი, რომ აგენტმა მოგისმინოს.',
     voice_nudge_title: 'დააზუსტე ბარათი ხმით',
+
+    // Agentic Calendar & Push Alerts
+    calendar: 'კალენდარი',
+    calendar_title: 'აგენტური კალენდარი',
+    calendar_subtitle:
+      'შენი აგენტი ავტომატურად ნიშნავს დროიან საქმეებს და გიგზავნის push-შეტყობინებებს ტელეფონსა და ბრაუზერში.',
+    calendar_prompt_ph:
+      'უთხარი აგენტს ჩანიშვნა ან შეტყობინებების მორგება (მაგ. „ხვალ 15:00-ზე სტომატოლოგი“ ან „შემახსენე 1 სთ-ით ადრე და ზუსტ დროს“)...',
+    calendar_ask_agent: 'გაშვება',
+    calendar_running: 'მუშაობს…',
+    calendar_empty:
+      'ჯერ ჩანიშნული არაფერია. დააგდე დროიანი მიზანი სცენაზე ან უთხარი აგენტს ზემოთ — თავად დაგეგმავს.',
+    calendar_all_upcoming: 'ყველა მოახლოებული',
+    calendar_clear_day: 'ყველას ნახვა',
+    calendar_today: 'დღეს',
+    calendar_tomorrow: 'ხვალ',
+    calendar_upcoming: 'მომავალი',
+    calendar_past: 'დასრულებული / გასული',
+    calendar_agent_scheduled: 'აგენტი',
+    calendar_user_scheduled: 'შენ',
+    calendar_default_alerts: 'შეხსენებები:',
+    calendar_quiet_hours: 'სიჩუმე:',
+    calendar_alert_at_start: 'ზუსტ დროს',
+    calendar_alert_sent: 'გაგზავნილია',
+    calendar_quick_1: 'შემახსენე 1 სთ-ით ადრე და ზუსტ დროს',
+    calendar_quick_2: 'დაამატე 15 წთ + სიჩუმე 23:00–08:00',
+    calendar_quick_3: 'ჩანიშნე ფოკუს-ბლოკი ხვალ 10:00-ზე',
+    push_enable_btn: 'ჩართე ტელეფონის და ბრაუზერის Push',
+    push_active: 'Push ჩართულია ამ მოწყობილობაზე',
+    push_disable: 'გამორთვა',
+    push_test_btn: 'ტესტ Push',
+    push_ios_tip:
+      'iPhone-ზე: ჯერ დააჭირე Share → Add to Home Screen, შემდეგ გახსენი აპლიკაციიდან Push შეტყობინებების ჩასართავად.',
+    push_denied_tip:
+      'შეტყობინებები დაბლოკილია ბრაუზერის პარამეტრებში — დაუშვი toagentic.vercel.app-ისთვის.',
+    push_unsupported: 'Web Push ამ ბრაუზერში არ არის მხარდაჭერილი.',
+    push_devices_suffix: 'მოწყობილობა',
+    calendar_ics: '.ics',
   },
 } as const
 

@@ -13,6 +13,8 @@ from app.schemas.models import (
     ActivityEvent,
     AttachmentMeta,
     AutonomyLevel,
+    CalendarEvent,
+    CalendarPrefs,
     DecisionCardPayload,
     FinalArtifact,
     GoalResponse,
@@ -230,6 +232,77 @@ class Database:
                 )
             await conn.execute("ALTER TABLE memories ADD COLUMN IF NOT EXISTS user_id TEXT;")
             await conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_user ON memories (user_id);")
+
+            # Web Push VAPID keys + device subscriptions + Agentic Calendar
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS vapid_keys (
+                    key_id TEXT PRIMARY KEY,
+                    public_key TEXT NOT NULL,
+                    private_pem TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS push_subscriptions (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    endpoint TEXT NOT NULL UNIQUE,
+                    p256dh TEXT NOT NULL,
+                    auth TEXT NOT NULL,
+                    user_agent TEXT NOT NULL DEFAULT '',
+                    lang TEXT NOT NULL DEFAULT 'en',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions (user_id);"
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_calendar_prefs (
+                    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    default_reminders INTEGER[] NOT NULL DEFAULT '{60,0}',
+                    timezone TEXT NOT NULL DEFAULT 'Asia/Tbilisi',
+                    quiet_hours_start INT,
+                    quiet_hours_end INT,
+                    push_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                    agent_note TEXT NOT NULL DEFAULT '',
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS calendar_events (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    goal_id TEXT REFERENCES goals(id) ON DELETE SET NULL,
+                    title TEXT NOT NULL,
+                    notes TEXT NOT NULL DEFAULT '',
+                    location TEXT NOT NULL DEFAULT '',
+                    starts_at TIMESTAMPTZ NOT NULL,
+                    ends_at TIMESTAMPTZ,
+                    all_day BOOLEAN NOT NULL DEFAULT FALSE,
+                    status TEXT NOT NULL DEFAULT 'scheduled',
+                    source TEXT NOT NULL DEFAULT 'agent',
+                    remind_before_mins INTEGER[] NOT NULL DEFAULT '{60,0}',
+                    sent_reminders INTEGER[] NOT NULL DEFAULT '{}',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_cal_events_user_start ON calendar_events (user_id, starts_at ASC);"
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_cal_events_scheduled ON calendar_events (status, starts_at ASC);"
+            )
 
     # ---------- Users & Sessions ----------
 
@@ -978,6 +1051,376 @@ class Database:
                 return row
             cur2 = await conn.execute("SELECT * FROM payment_orders WHERE id = %s;", (order_id,))
             return await cur2.fetchone()
+
+    # ---------- VAPID Keys & Web Push Subscriptions ----------
+
+    async def get_or_create_vapid_keys(self, generator: Any) -> tuple[str, str]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT public_key, private_pem FROM vapid_keys WHERE key_id = 'primary';")
+            row = await cur.fetchone()
+            if row:
+                return str(row["public_key"]), str(row["private_pem"])
+            pub, priv_pem = generator()
+            await conn.execute(
+                """
+                INSERT INTO vapid_keys (key_id, public_key, private_pem)
+                VALUES ('primary', %s, %s)
+                ON CONFLICT (key_id) DO NOTHING;
+                """,
+                (pub, priv_pem),
+            )
+            cur2 = await conn.execute("SELECT public_key, private_pem FROM vapid_keys WHERE key_id = 'primary';")
+            row2 = await cur2.fetchone()
+            assert row2 is not None
+            return str(row2["public_key"]), str(row2["private_pem"])
+
+    async def upsert_push_subscription(
+        self,
+        user_id: str,
+        endpoint: str,
+        p256dh: str,
+        auth: str,
+        user_agent: str = "",
+        lang: str = "en",
+    ) -> dict[str, Any]:
+        assert self.pool is not None
+        sub_id = f"sub_{uuid.uuid4().hex[:12]}"
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, lang)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (endpoint) DO UPDATE
+                SET user_id = EXCLUDED.user_id,
+                    p256dh = EXCLUDED.p256dh,
+                    auth = EXCLUDED.auth,
+                    user_agent = EXCLUDED.user_agent,
+                    lang = EXCLUDED.lang,
+                    updated_at = NOW()
+                RETURNING *;
+                """,
+                (sub_id, user_id, endpoint, p256dh, auth, user_agent[:240], lang),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            return row
+
+    async def delete_push_subscription(self, endpoint: str, user_id: str | None = None) -> None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            if user_id:
+                await conn.execute(
+                    "DELETE FROM push_subscriptions WHERE endpoint = %s AND user_id = %s;",
+                    (endpoint, user_id),
+                )
+            else:
+                await conn.execute("DELETE FROM push_subscriptions WHERE endpoint = %s;", (endpoint,))
+
+    async def list_push_subscriptions(self, user_id: str) -> list[dict[str, Any]]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM push_subscriptions WHERE user_id = %s ORDER BY updated_at DESC;",
+                (user_id,),
+            )
+            return list(await cur.fetchall())
+
+    async def count_push_subscriptions(self, user_id: str) -> int:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT COUNT(*) AS cnt FROM push_subscriptions WHERE user_id = %s;",
+                (user_id,),
+            )
+            row = await cur.fetchone()
+            return int(row["cnt"]) if row else 0
+
+    # ---------- Agentic Calendar & Notification Preferences ----------
+
+    @staticmethod
+    def _clean_reminders(vals: list[int] | None) -> list[int]:
+        if vals is None:
+            return [60, 0]
+        cleaned = sorted({max(0, min(10080, int(v))) for v in vals}, reverse=True)
+        return cleaned
+
+    @staticmethod
+    def _row_to_calendar_prefs(row: dict[str, Any]) -> CalendarPrefs:
+        return CalendarPrefs(
+            default_reminders=list(row.get("default_reminders") or [60, 0]),
+            timezone=str(row.get("timezone") or "Asia/Tbilisi"),
+            quiet_hours_start=row.get("quiet_hours_start"),
+            quiet_hours_end=row.get("quiet_hours_end"),
+            push_enabled=bool(row.get("push_enabled", True)),
+            agent_note=str(row.get("agent_note") or ""),
+            updated_at=row["updated_at"],
+        )
+
+    @staticmethod
+    def _row_to_calendar_event(row: dict[str, Any]) -> CalendarEvent:
+        return CalendarEvent(
+            id=row["id"],
+            goal_id=row.get("goal_id"),
+            title=row["title"],
+            notes=str(row.get("notes") or ""),
+            location=str(row.get("location") or ""),
+            starts_at=row["starts_at"],
+            ends_at=row.get("ends_at"),
+            all_day=bool(row.get("all_day", False)),
+            status=row["status"],
+            source=row.get("source") or "agent",
+            remind_before_mins=list(row.get("remind_before_mins") if row.get("remind_before_mins") is not None else [60, 0]),
+            sent_reminders=list(row.get("sent_reminders") or []),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    async def get_or_create_calendar_prefs(self, user_id: str) -> CalendarPrefs:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                INSERT INTO user_calendar_prefs (user_id)
+                VALUES (%s)
+                ON CONFLICT (user_id) DO NOTHING;
+                """,
+                (user_id,),
+            )
+            cur = await conn.execute(
+                "SELECT * FROM user_calendar_prefs WHERE user_id = %s;",
+                (user_id,),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            return self._row_to_calendar_prefs(row)
+
+    async def update_calendar_prefs(
+        self,
+        user_id: str,
+        *,
+        default_reminders: list[int] | None = None,
+        timezone_name: str | None = None,
+        quiet_hours_start: Any = ...,
+        quiet_hours_end: Any = ...,
+        push_enabled: bool | None = None,
+        agent_note: str | None = None,
+    ) -> CalendarPrefs:
+        assert self.pool is not None
+        await self.get_or_create_calendar_prefs(user_id)
+        sets: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+        if default_reminders is not None:
+            sets.append("default_reminders = %s")
+            params.append(self._clean_reminders(default_reminders))
+        if timezone_name is not None and timezone_name.strip():
+            sets.append("timezone = %s")
+            params.append(timezone_name.strip()[:80])
+        if quiet_hours_start is not ...:
+            sets.append("quiet_hours_start = %s")
+            params.append(int(quiet_hours_start) % 24 if quiet_hours_start is not None else None)
+        if quiet_hours_end is not ...:
+            sets.append("quiet_hours_end = %s")
+            params.append(int(quiet_hours_end) % 24 if quiet_hours_end is not None else None)
+        if push_enabled is not None:
+            sets.append("push_enabled = %s")
+            params.append(bool(push_enabled))
+        if agent_note is not None:
+            sets.append("agent_note = %s")
+            params.append(agent_note[:400])
+        params.append(user_id)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE user_calendar_prefs SET {', '.join(sets)} WHERE user_id = %s RETURNING *;",
+                tuple(params),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            return self._row_to_calendar_prefs(row)
+
+    async def create_calendar_event(
+        self,
+        user_id: str,
+        *,
+        title: str,
+        starts_at: datetime,
+        ends_at: datetime | None = None,
+        notes: str = "",
+        location: str = "",
+        all_day: bool = False,
+        source: str = "agent",
+        goal_id: str | None = None,
+        remind_before_mins: list[int] | None = None,
+    ) -> CalendarEvent:
+        assert self.pool is not None
+        prefs = await self.get_or_create_calendar_prefs(user_id)
+        reminders = (
+            self._clean_reminders(remind_before_mins)
+            if remind_before_mins is not None
+            else list(prefs.default_reminders)
+        )
+        ev_id = f"cal_{uuid.uuid4().hex[:12]}"
+        if ends_at is None:
+            ends_at = starts_at + timedelta(hours=1)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO calendar_events (
+                    id, user_id, goal_id, title, notes, location,
+                    starts_at, ends_at, all_day, source, remind_before_mins
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING *;
+                """,
+                (
+                    ev_id,
+                    user_id,
+                    goal_id,
+                    title.strip()[:160],
+                    notes.strip()[:1000],
+                    location.strip()[:200],
+                    starts_at,
+                    ends_at,
+                    all_day,
+                    source,
+                    reminders,
+                ),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            return self._row_to_calendar_event(row)
+
+    async def list_calendar_events(self, user_id: str, limit: int = 120) -> list[CalendarEvent]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT * FROM calendar_events
+                WHERE user_id = %s AND status != 'cancelled'
+                ORDER BY starts_at ASC
+                LIMIT %s;
+                """,
+                (user_id, limit),
+            )
+            rows = await cur.fetchall()
+            return [self._row_to_calendar_event(r) for r in rows]
+
+    async def get_calendar_event(self, event_id: str, user_id: str) -> CalendarEvent | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM calendar_events WHERE id = %s AND user_id = %s;",
+                (event_id, user_id),
+            )
+            row = await cur.fetchone()
+            return self._row_to_calendar_event(row) if row else None
+
+    async def update_calendar_event(
+        self,
+        event_id: str,
+        user_id: str,
+        *,
+        title: str | None = None,
+        notes: str | None = None,
+        location: str | None = None,
+        starts_at: datetime | None = None,
+        ends_at: datetime | None = None,
+        status: str | None = None,
+        remind_before_mins: list[int] | None = None,
+        reset_sent_reminders: bool = False,
+    ) -> CalendarEvent | None:
+        assert self.pool is not None
+        sets: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+        if title is not None:
+            sets.append("title = %s")
+            params.append(title.strip()[:160])
+        if notes is not None:
+            sets.append("notes = %s")
+            params.append(notes.strip()[:1000])
+        if location is not None:
+            sets.append("location = %s")
+            params.append(location.strip()[:200])
+        if starts_at is not None:
+            sets.append("starts_at = %s")
+            params.append(starts_at)
+            reset_sent_reminders = True
+        if ends_at is not None:
+            sets.append("ends_at = %s")
+            params.append(ends_at)
+        if status is not None:
+            sets.append("status = %s")
+            params.append(status)
+        if remind_before_mins is not None:
+            sets.append("remind_before_mins = %s")
+            params.append(self._clean_reminders(remind_before_mins))
+        if reset_sent_reminders:
+            sets.append("sent_reminders = '{}'")
+        params.extend([event_id, user_id])
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE calendar_events SET {', '.join(sets)} WHERE id = %s AND user_id = %s RETURNING *;",
+                tuple(params),
+            )
+            row = await cur.fetchone()
+            return self._row_to_calendar_event(row) if row else None
+
+    async def delete_calendar_event(self, event_id: str, user_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM calendar_events WHERE id = %s AND user_id = %s;",
+                (event_id, user_id),
+            )
+            return cur.rowcount > 0
+
+    async def list_upcoming_scheduled_events_all_users(self) -> list[dict[str, Any]]:
+        """Used by the background reminder scheduler across all users."""
+        assert self.pool is not None
+        now = datetime.now(timezone.utc)
+        window_start = now - timedelta(minutes=20)
+        window_end = now + timedelta(days=8)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT e.*, u.agent_name,
+                       COALESCE(p.timezone, 'Asia/Tbilisi') AS user_tz,
+                       COALESCE(p.push_enabled, TRUE) AS push_enabled,
+                       p.quiet_hours_start,
+                       p.quiet_hours_end
+                FROM calendar_events e
+                JOIN users u ON u.id = e.user_id
+                LEFT JOIN user_calendar_prefs p ON p.user_id = e.user_id
+                WHERE e.status = 'scheduled'
+                  AND e.starts_at >= %s
+                  AND e.starts_at <= %s
+                ORDER BY e.starts_at ASC
+                LIMIT 400;
+                """,
+                (window_start, window_end),
+            )
+            return list(await cur.fetchall())
+
+    async def claim_event_reminder(self, event_id: str, offset_mins: int) -> bool:
+        """
+        HA-safe atomic claim so multiple Fly.io machines never send duplicate push reminders.
+        Returns True only for the single worker that claims (event_id, offset_mins).
+        """
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE calendar_events
+                SET sent_reminders = array_append(sent_reminders, %s),
+                    updated_at = NOW()
+                WHERE id = %s
+                  AND status = 'scheduled'
+                  AND NOT (%s = ANY(sent_reminders))
+                RETURNING id;
+                """,
+                (offset_mins, event_id, offset_mins),
+            )
+            return (await cur.fetchone()) is not None
 
 
 db = Database()

@@ -32,9 +32,12 @@ from app.auth.security import (
 )
 from app.billing.bog import bog_client
 from app.billing.plans import TOKEN_PACKS, is_billing_intent, pack_to_dict
+from app.calendar.agent import maybe_auto_schedule_from_goal, run_calendar_agent_command
+from app.calendar.scheduler import calendar_reminder_loop
 from app.config import get_settings
 from app.db.postgres import db
 from app.events.bus import event_bus
+from app.push.webpush import push_service
 from app.schemas.models import (
     ActionButton,
     AgenticCheckoutRequest,
@@ -47,6 +50,11 @@ from app.schemas.models import (
     BillingPackOption,
     BogSandboxCompleteRequest,
     BogSandboxCompleteResponse,
+    CalendarAgentCommandRequest,
+    CalendarAgentCommandResponse,
+    CalendarEvent,
+    CalendarPrefs,
+    CalendarSnapshotResponse,
     CreateGoalRequest,
     FinalArtifact,
     FollowUpSuggestion,
@@ -55,12 +63,18 @@ from app.schemas.models import (
     HandshakeResponse,
     HealthResponse,
     PaymentOrderSummary,
+    PushStatusResponse,
+    PushSubscribeRequest,
+    PushTestResponse,
+    PushUnsubscribeRequest,
     RotateCodeRequest,
     RotateCodeResponse,
     StageSnapshotResponse,
     TokenWallet,
     TranscriptionResponse,
     UpdateAutonomyRequest,
+    UpdateCalendarEventRequest,
+    UpdateCalendarPrefsRequest,
     UserDecisionRequest,
     UserProfile,
 )
@@ -217,9 +231,13 @@ async def lifespan(_app: FastAPI):
         "ML-DSA-65 (FIPS 204)",
         generate_ml_dsa_keypair,
     )
+    await push_service.initialize()
     checkpointer = AsyncPostgresSaver(db.pool)
     await checkpointer.setup()
     agent_graph = build_agent_graph(checkpointer, storage)
+
+    scheduler_stop = asyncio.Event()
+    scheduler_task = asyncio.create_task(calendar_reminder_loop(scheduler_stop))
 
     # Auto-recover any user-scoped goals interrupted mid-flight by a server reload or deploy
     orphaned = await db.list_orphaned_working_goals()
@@ -240,6 +258,8 @@ async def lifespan(_app: FastAPI):
 
     logger.info("do-agentic API ready (storage=%s)", storage.mode)
     yield
+    scheduler_stop.set()
+    scheduler_task.cancel()
     for task in list(_running_tasks):
         task.cancel()
     await event_bus.stop()
@@ -619,11 +639,15 @@ async def get_stage(user: UserProfile = Depends(get_current_user)) -> StageSnaps
     activities = await db.list_activities(user.id, limit=35)
     memories = await db.list_memories(user.id, limit=25)
     wallet = await db.get_token_wallet(user.id)
+    calendar_events = await db.list_calendar_events(user.id)
+    calendar_prefs = await db.get_or_create_calendar_prefs(user.id)
     return StageSnapshotResponse(
         goals=goals,
         activities=activities,
         memories=memories,
         wallet=wallet,
+        calendar_events=calendar_events,
+        calendar_prefs=calendar_prefs,
         storage_mode=storage.mode,  # type: ignore[arg-type]
     )
 
@@ -910,6 +934,10 @@ async def create_goal(
 
     task = asyncio.create_task(_run_goal_thread(user.id, goal, lang=lang))
     _track_task(task)
+    cal_task = asyncio.create_task(
+        maybe_auto_schedule_from_goal(user.id, goal.id, raw_intent, lang=lang)
+    )
+    _track_task(cal_task)
     return goal
 
 
@@ -1237,6 +1265,207 @@ async def delete_memory(
         raise HTTPException(status_code=404, detail="Memory not found")
     await event_bus.publish(user.id, "memory.deleted", {"id": memory_id})
     return {"deleted": True}
+
+
+# ---------- Agentic Calendar & Phone/Browser Web Push Endpoints ----------
+
+
+@app.get("/api/calendar", response_model=CalendarSnapshotResponse)
+async def get_calendar(user: UserProfile = Depends(get_current_user)) -> CalendarSnapshotResponse:
+    events = await db.list_calendar_events(user.id)
+    prefs = await db.get_or_create_calendar_prefs(user.id)
+    subs_count = await db.count_push_subscriptions(user.id)
+    return CalendarSnapshotResponse(
+        events=events,
+        prefs=prefs,
+        push_subscriptions_count=subs_count,
+        vapid_public_key=push_service.public_key,
+    )
+
+
+@app.post("/api/calendar/agent", response_model=CalendarAgentCommandResponse)
+async def calendar_agent_command(
+    payload: CalendarAgentCommandRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> CalendarAgentCommandResponse:
+    lang = _req_lang(request, payload.lang, payload.instruction)
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(
+            status_code=402,
+            detail="ტოკენები ამოიწურა — შეავსე საწვავი." if lang == "ka" else "Out of tokens — refuel to run agent commands.",
+        )
+    return await run_calendar_agent_command(
+        user.id,
+        payload.instruction.strip(),
+        timezone_override=payload.timezone,
+        lang=lang,
+    )
+
+
+@app.patch("/api/calendar/events/{event_id}", response_model=CalendarEvent)
+async def patch_calendar_event(
+    event_id: str,
+    payload: UpdateCalendarEventRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> CalendarEvent:
+    updated = await db.update_calendar_event(
+        event_id,
+        user.id,
+        title=payload.title,
+        notes=payload.notes,
+        location=payload.location,
+        starts_at=payload.starts_at,
+        ends_at=payload.ends_at,
+        status=payload.status,
+        remind_before_mins=payload.remind_before_mins,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Calendar event not found")
+    events = await db.list_calendar_events(user.id)
+    prefs = await db.get_or_create_calendar_prefs(user.id)
+    await event_bus.publish(
+        user.id,
+        "calendar.updated",
+        {
+            "events": [e.model_dump(mode="json") for e in events],
+            "prefs": prefs.model_dump(mode="json"),
+        },
+    )
+    return updated
+
+
+@app.delete("/api/calendar/events/{event_id}")
+async def remove_calendar_event(
+    event_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> dict[str, bool]:
+    ok = await db.delete_calendar_event(event_id, user.id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Calendar event not found")
+    events = await db.list_calendar_events(user.id)
+    prefs = await db.get_or_create_calendar_prefs(user.id)
+    await event_bus.publish(
+        user.id,
+        "calendar.updated",
+        {
+            "events": [e.model_dump(mode="json") for e in events],
+            "prefs": prefs.model_dump(mode="json"),
+        },
+    )
+    return {"deleted": True}
+
+
+@app.patch("/api/calendar/prefs", response_model=CalendarPrefs)
+async def patch_calendar_prefs(
+    payload: UpdateCalendarPrefsRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> CalendarPrefs:
+    fields = payload.model_fields_set
+    prefs = await db.update_calendar_prefs(
+        user.id,
+        default_reminders=payload.default_reminders if "default_reminders" in fields else None,
+        timezone_name=payload.timezone if "timezone" in fields else None,
+        quiet_hours_start=payload.quiet_hours_start if "quiet_hours_start" in fields else ...,
+        quiet_hours_end=payload.quiet_hours_end if "quiet_hours_end" in fields else ...,
+        push_enabled=payload.push_enabled if "push_enabled" in fields else None,
+        agent_note=payload.agent_note if "agent_note" in fields else None,
+    )
+    events = await db.list_calendar_events(user.id)
+    await event_bus.publish(
+        user.id,
+        "calendar.updated",
+        {
+            "events": [e.model_dump(mode="json") for e in events],
+            "prefs": prefs.model_dump(mode="json"),
+        },
+    )
+    return prefs
+
+
+@app.get("/api/push/status", response_model=PushStatusResponse)
+async def get_push_status(user: UserProfile = Depends(get_current_user)) -> PushStatusResponse:
+    prefs = await db.get_or_create_calendar_prefs(user.id)
+    cnt = await db.count_push_subscriptions(user.id)
+    return PushStatusResponse(
+        vapid_public_key=push_service.public_key,
+        subscriptions_count=cnt,
+        push_enabled=prefs.push_enabled,
+    )
+
+
+@app.post("/api/push/subscribe", response_model=PushStatusResponse)
+async def subscribe_push(
+    payload: PushSubscribeRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> PushStatusResponse:
+    lang = _req_lang(request, payload.lang)
+    await db.upsert_push_subscription(
+        user.id,
+        endpoint=payload.endpoint,
+        p256dh=payload.p256dh,
+        auth=payload.auth,
+        user_agent=payload.user_agent or request.headers.get("user-agent", ""),
+        lang=lang,
+    )
+    prefs = await db.update_calendar_prefs(
+        user.id,
+        timezone_name=payload.timezone,
+        push_enabled=True,
+    )
+    cnt = await db.count_push_subscriptions(user.id)
+    return PushStatusResponse(
+        vapid_public_key=push_service.public_key,
+        subscriptions_count=cnt,
+        push_enabled=prefs.push_enabled,
+    )
+
+
+@app.post("/api/push/unsubscribe", response_model=PushStatusResponse)
+async def unsubscribe_push(
+    payload: PushUnsubscribeRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> PushStatusResponse:
+    await db.delete_push_subscription(payload.endpoint, user.id)
+    prefs = await db.get_or_create_calendar_prefs(user.id)
+    cnt = await db.count_push_subscriptions(user.id)
+    return PushStatusResponse(
+        vapid_public_key=push_service.public_key,
+        subscriptions_count=cnt,
+        push_enabled=prefs.push_enabled,
+    )
+
+
+@app.post("/api/push/test", response_model=PushTestResponse)
+async def send_test_push(
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> PushTestResponse:
+    lang = _req_lang(request)
+    title = (
+        f"✨ {user.agent_name} კავშირზეა"
+        if lang == "ka"
+        else f"✨ {user.agent_name} Push Alerts Active"
+    )
+    body = (
+        "შენი აგენტი შეგახსენებს 1 საათით ადრე და ზუსტ დროს."
+        if lang == "ka"
+        else "Your agent will ping your phone 1 hour before and right on time."
+    )
+    sent, failed = await push_service.send_to_user(
+        user.id,
+        title=title,
+        body=body,
+        url="/?view=calendar",
+        tag="do-agentic-test",
+        emit_sse=True,
+    )
+    msg = (
+        f"გაიგზავნა {sent} მოწყობილობაზე" if lang == "ka" else f"Dispatched to {sent} device(s)"
+    )
+    return PushTestResponse(sent=sent, failed=failed, message=msg)
 
 
 @app.get("/api/events")

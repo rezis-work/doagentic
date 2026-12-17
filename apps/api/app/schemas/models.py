@@ -326,6 +326,8 @@ class StageSnapshotResponse(BaseModel):
     activities: list[ActivityEvent]
     memories: list[MemoryItem]
     wallet: TokenWallet
+    calendar_events: list["CalendarEvent"] = Field(default_factory=list)
+    calendar_prefs: "CalendarPrefs | None" = None
     storage_mode: Literal["tigris", "local"]
 
 
@@ -388,3 +390,105 @@ class RotateCodeRequest(BaseModel):
 class RotateCodeResponse(BaseModel):
     agent_code: str
     agent_reply: str
+
+
+# ---------- Agentic Calendar & Web Push Notification Models ----------
+
+CalendarEventStatus = Literal["scheduled", "done", "cancelled"]
+
+
+class CalendarEvent(BaseModel):
+    id: str
+    goal_id: str | None = None
+    title: str
+    notes: str = ""
+    location: str = ""
+    starts_at: datetime
+    ends_at: datetime | None = None
+    all_day: bool = False
+    status: CalendarEventStatus = "scheduled"
+    source: Literal["agent", "user"] = "agent"
+    remind_before_mins: list[int] = Field(default_factory=lambda: [60, 0])
+    sent_reminders: list[int] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class CalendarPrefs(BaseModel):
+    default_reminders: list[int] = Field(default_factory=lambda: [60, 0])
+    timezone: str = "Asia/Tbilisi"
+    quiet_hours_start: int | None = None
+    quiet_hours_end: int | None = None
+    push_enabled: bool = True
+    agent_note: str = ""
+    updated_at: datetime
+
+
+class UpdateCalendarPrefsRequest(BaseModel):
+    default_reminders: list[int] | None = None
+    timezone: str | None = None
+    quiet_hours_start: int | None = None
+    quiet_hours_end: int | None = None
+    push_enabled: bool | None = None
+    agent_note: str | None = None
+
+
+class UpdateCalendarEventRequest(BaseModel):
+    title: str | None = None
+    notes: str | None = None
+    location: str | None = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    status: CalendarEventStatus | None = None
+    remind_before_mins: list[int] | None = None
+
+
+class CalendarAgentCommandRequest(BaseModel):
+    instruction: str = Field(min_length=1, max_length=1000)
+    timezone: str | None = None
+    lang: LangCode = "en"
+
+
+class CalendarAgentCommandResponse(BaseModel):
+    agent_reply: str
+    events: list[CalendarEvent]
+    prefs: CalendarPrefs
+    created_count: int = 0
+    updated_count: int = 0
+    deleted_count: int = 0
+    prefs_updated: bool = False
+
+
+class CalendarSnapshotResponse(BaseModel):
+    events: list[CalendarEvent]
+    prefs: CalendarPrefs
+    push_subscriptions_count: int = 0
+    vapid_public_key: str = ""
+
+
+class PushSubscribeRequest(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=2000)
+    p256dh: str = Field(min_length=10, max_length=500)
+    auth: str = Field(min_length=6, max_length=200)
+    user_agent: str = ""
+    lang: LangCode = "en"
+    timezone: str | None = None
+
+
+class PushUnsubscribeRequest(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=2000)
+
+
+class PushStatusResponse(BaseModel):
+    vapid_public_key: str
+    subscriptions_count: int
+    push_enabled: bool
+
+
+class PushTestResponse(BaseModel):
+    sent: int
+    failed: int
+    message: str
+
+
+StageSnapshotResponse.model_rebuild()

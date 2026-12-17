@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Activity,
   ArrowUpRight,
+  BellRing,
   Brain,
+  CalendarDays,
   CheckCircle2,
   Flame,
   HardDrive,
@@ -21,6 +22,8 @@ import {
   type ActivityEvent,
   type AttachmentMeta,
   type AutonomyLevel,
+  type CalendarEvent,
+  type CalendarPrefs,
   type Goal,
   type MemoryItem,
   type TokenWallet,
@@ -29,6 +32,7 @@ import {
 } from './api/client'
 import { AgentGate } from './components/AgentGate'
 import { AgentIdentityMenu } from './components/AgentIdentityMenu'
+import { CalendarWorkspace } from './components/CalendarWorkspace'
 import { InstallPwaBanner } from './components/InstallPwaBanner'
 import { IntentBar } from './components/IntentBar'
 import { MemoryDrawer } from './components/MemoryDrawer'
@@ -45,18 +49,36 @@ export function App() {
   const [user, setUser] = useState<UserProfile | null>(null)
   const [authChecking, setAuthChecking] = useState(true)
   const [greeting, setGreeting] = useState<string | null>(null)
+  const [liveReminderToast, setLiveReminderToast] = useState<{ title: string; body: string } | null>(null)
 
   const [goals, setGoals] = useState<Goal[]>([])
   const [activities, setActivities] = useState<ActivityEvent[]>([])
   const [memories, setMemories] = useState<MemoryItem[]>([])
   const [wallet, setWallet] = useState<TokenWallet | null>(null)
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([])
+  const [calendarPrefs, setCalendarPrefs] = useState<CalendarPrefs | null>(null)
   const [storageMode, setStorageMode] = useState<'tigris' | 'local'>('local')
   const [connected, setConnected] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busyGoalIds, setBusyGoalIds] = useState<Record<string, boolean>>({})
   const [memoryOpen, setMemoryOpen] = useState(false)
   const [fuelOpen, setFuelOpen] = useState(false)
-  const [mobileTab, setMobileTab] = useState<'stage' | 'handled' | 'pulse'>('stage')
+  const [calendarOpen, setCalendarOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('view') === 'calendar'
+    } catch {
+      return false
+    }
+  })
+  const [mobileTab, setMobileTab] = useState<'stage' | 'calendar' | 'handled'>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('view') === 'calendar'
+        ? 'calendar'
+        : 'stage'
+    } catch {
+      return 'stage'
+    }
+  })
   const [activeDossierId, setActiveDossierId] = useState<string | null>(null)
   const [recentHandledBanner, setRecentHandledBanner] = useState<Goal | null>(null)
   const prevStatusRef = useRef<Record<string, Goal['status']>>({})
@@ -83,8 +105,11 @@ export function App() {
     setActivities([])
     setMemories([])
     setWallet(null)
+    setCalendarEvents([])
+    setCalendarPrefs(null)
     setConnected(false)
     setActiveDossierId(null)
+    setCalendarOpen(false)
     setRecentHandledBanner(null)
     setBusyGoalIds({})
     prevStatusRef.current = {}
@@ -141,6 +166,8 @@ export function App() {
       setActivities(snap.activities)
       setMemories(snap.memories)
       setWallet(snap.wallet)
+      setCalendarEvents(snap.calendar_events || [])
+      setCalendarPrefs(snap.calendar_prefs || null)
       setStorageMode(snap.storage_mode)
     } catch (err) {
       if (err instanceof UnauthorizedError) {
@@ -220,6 +247,31 @@ export function App() {
       }
     })
 
+    es.addEventListener('calendar.updated', (e) => {
+      try {
+        const data = JSON.parse((e as MessageEvent).data) as {
+          events?: CalendarEvent[]
+          prefs?: CalendarPrefs
+        }
+        if (data.events) setCalendarEvents(data.events)
+        if (data.prefs) setCalendarPrefs(data.prefs)
+      } catch {
+        // ignore
+      }
+    })
+
+    es.addEventListener('calendar.reminder', (e) => {
+      try {
+        const data = JSON.parse((e as MessageEvent).data) as { title?: string; body?: string }
+        if (data.title) {
+          setLiveReminderToast({ title: data.title, body: data.body || '' })
+          setTimeout(() => setLiveReminderToast(null), 9000)
+        }
+      } catch {
+        // ignore
+      }
+    })
+
     // Handle return from Bank of Georgia (BOG) redirect checkout (?bog_return=...&order_id=...)
     const params = new URLSearchParams(window.location.search)
     const bogOrderId = params.get('order_id')
@@ -260,6 +312,13 @@ export function App() {
   )
   const handledGoals = useMemo(() => goals.filter((g) => g.status === 'handled'), [goals])
   const deferredGoals = useMemo(() => goals.filter((g) => g.status === 'deferred'), [goals])
+  const upcomingCalendarCount = useMemo(
+    () =>
+      calendarEvents.filter(
+        (ev) => ev.status === 'scheduled' && new Date(ev.starts_at).getTime() >= Date.now() - 3600_000,
+      ).length,
+    [calendarEvents],
+  )
 
   const selectedDossier = useMemo(
     () => goals.find((g) => g.id === activeDossierId && g.status === 'handled') || null,
@@ -295,6 +354,7 @@ export function App() {
     attachments: AttachmentMeta[],
   ) => {
     setActiveDossierId(null)
+    setCalendarOpen(false)
     setMobileTab('stage')
     const created = await api.createGoal(rawIntent, autonomy, attachments)
     upsertGoal(created)
@@ -395,7 +455,11 @@ export function App() {
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
             <button
               type="button"
-              onClick={() => setActiveDossierId(null)}
+              onClick={() => {
+                setActiveDossierId(null)
+                setCalendarOpen(false)
+                setMobileTab('stage')
+              }}
               className="shrink-0 text-2xl tracking-tight text-[#F4F2EC] sm:text-3xl"
               style={{ fontFamily: 'var(--font-serif)' }}
             >
@@ -425,6 +489,30 @@ export function App() {
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <LanguageToggle />
+
+            {/* Desktop/Tablet Agentic Calendar Toggle (mobile also has Calendar in bottom dock) */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDossierId(null)
+                const next = !calendarOpen
+                setCalendarOpen(next)
+                setMobileTab(next ? 'calendar' : 'stage')
+              }}
+              className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition sm:inline-flex sm:px-3 ${
+                calendarOpen
+                  ? 'border-amber-300/50 bg-amber-300/18 text-amber-100'
+                  : 'border-white/[0.1] bg-white/[0.03] text-zinc-200 hover:border-amber-300/35 hover:text-amber-100'
+              }`}
+            >
+              <CalendarDays className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span>{t('calendar')}</span>
+              {upcomingCalendarCount > 0 && (
+                <span className="rounded-full bg-amber-300/20 px-1.5 py-0.2 font-mono text-[10px] text-amber-200">
+                  {upcomingCalendarCount}
+                </span>
+              )}
+            </button>
 
             {/* Live Token Fuel Pill (shown on desktop/tablet; mobile also has Fuel in bottom dock) */}
             {wallet && (
@@ -480,6 +568,46 @@ export function App() {
             </button>
           </div>
         </header>
+
+        {/* Live Calendar Reminder Push Toast (when app is open) */}
+        <AnimatePresence>
+          {liveReminderToast && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-400/40 bg-emerald-400/[0.12] px-3.5 py-3 text-xs text-emerald-100 shadow-lg sm:px-4"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setCalendarOpen(true)
+                  setMobileTab('calendar')
+                  setActiveDossierId(null)
+                  setLiveReminderToast(null)
+                }}
+                className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+              >
+                <BellRing className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                <div className="min-w-0 flex-1">
+                  <p className="break-words font-semibold text-white">{liveReminderToast.title}</p>
+                  {liveReminderToast.body && (
+                    <p className="mt-0.5 break-words text-[11px] text-emerald-100/85">
+                      {liveReminderToast.body}
+                    </p>
+                  )}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLiveReminderToast(null)}
+                className="shrink-0 text-emerald-200/80 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Warm Agent Handshake Welcome Toast */}
         <AnimatePresence>
@@ -553,8 +681,21 @@ export function App() {
 
         {/* Main Living Stage Grid */}
         <main className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 sm:gap-6 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_330px]">
-          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab !== 'stage' && !selectedDossier ? 'hidden lg:block' : ''}`}>
-            {selectedDossier ? (
+          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab === 'handled' && !selectedDossier && !calendarOpen ? 'hidden lg:block' : ''}`}>
+            {calendarOpen ? (
+              <CalendarWorkspace
+                events={calendarEvents}
+                prefs={calendarPrefs}
+                onBack={() => {
+                  setCalendarOpen(false)
+                  setMobileTab('stage')
+                }}
+                onSync={(nextEvents, nextPrefs) => {
+                  setCalendarEvents(nextEvents)
+                  setCalendarPrefs(nextPrefs)
+                }}
+              />
+            ) : selectedDossier ? (
               <OutcomeDossier
                 goal={selectedDossier}
                 onBack={() => setActiveDossierId(null)}
@@ -724,21 +865,23 @@ export function App() {
           </section>
 
           {/* Right Rail: Quiet Handled Index, Live Pulse & Deferred */}
-          <div className={`min-w-0 ${mobileTab === 'stage' || Boolean(selectedDossier) ? 'hidden lg:block' : 'block'}`}>
+          <div className={`min-w-0 ${mobileTab !== 'handled' || Boolean(selectedDossier) || calendarOpen ? 'hidden lg:block' : 'block'}`}>
             <PulseRail
               key={mobileTab}
-              initialTab={mobileTab === 'pulse' ? 'pulse' : 'handled'}
+              initialTab="handled"
               handledGoals={handledGoals}
               deferredGoals={deferredGoals}
               activities={activities}
               selectedDossierId={activeDossierId}
               onOpenDossier={(id) => {
                 setActiveDossierId(id)
+                setCalendarOpen(false)
                 setRecentHandledBanner(null)
                 setMobileTab('stage')
               }}
               onReopen={(id) => {
                 void handleReopen(id)
+                setCalendarOpen(false)
                 setMobileTab('stage')
               }}
               onDelete={(id) => void handleDeleteGoal(id)}
@@ -757,10 +900,11 @@ export function App() {
             type="button"
             onClick={() => {
               setMobileTab('stage')
+              setCalendarOpen(false)
               setActiveDossierId(null)
             }}
             className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
-              mobileTab === 'stage' && !selectedDossier
+              mobileTab === 'stage' && !selectedDossier && !calendarOpen
                 ? 'bg-amber-300/12 text-amber-200'
                 : 'text-zinc-400'
             }`}
@@ -778,23 +922,24 @@ export function App() {
             type="button"
             onClick={() => {
               setActiveDossierId(null)
-              setMobileTab('handled')
+              setCalendarOpen(true)
+              setMobileTab('calendar')
             }}
             className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
-              mobileTab === 'handled'
-                ? 'bg-emerald-400/12 text-emerald-200'
+              calendarOpen || mobileTab === 'calendar'
+                ? 'bg-amber-300/12 text-amber-200'
                 : 'text-zinc-400'
             }`}
           >
             <div className="relative">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              {handledGoals.length > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-emerald-400 px-1 font-mono text-[8px] font-bold text-[#0B0C0F]">
-                  {handledGoals.length}
+              <CalendarDays className="h-4 w-4 shrink-0" />
+              {upcomingCalendarCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-amber-300 px-1 font-mono text-[8px] font-bold text-[#0B0C0F]">
+                  {upcomingCalendarCount}
                 </span>
               )}
             </div>
-            <span className="max-w-full truncate">{t('handled_short')}</span>
+            <span className="max-w-full truncate">{t('calendar')}</span>
           </button>
 
           {/* Center Floating Voice Delegation Orb */}
@@ -803,6 +948,7 @@ export function App() {
               variant="fab"
               onTranscript={async (spoken) => {
                 setMobileTab('stage')
+                setCalendarOpen(false)
                 setActiveDossierId(null)
                 await handleDropIntent(spoken, 'prep', [])
               }}
@@ -817,14 +963,24 @@ export function App() {
             type="button"
             onClick={() => {
               setActiveDossierId(null)
-              setMobileTab('pulse')
+              setCalendarOpen(false)
+              setMobileTab('handled')
             }}
-            className={`flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
-              mobileTab === 'pulse' ? 'bg-white/[0.08] text-white' : 'text-zinc-400'
+            className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
+              mobileTab === 'handled' && !calendarOpen
+                ? 'bg-emerald-400/12 text-emerald-200'
+                : 'text-zinc-400'
             }`}
           >
-            <Activity className="h-4 w-4 shrink-0" />
-            <span className="max-w-full truncate">{t('pulse')}</span>
+            <div className="relative">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              {handledGoals.length > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-emerald-400 px-1 font-mono text-[8px] font-bold text-[#0B0C0F]">
+                  {handledGoals.length}
+                </span>
+              )}
+            </div>
+            <span className="max-w-full truncate">{t('handled_short')}</span>
           </button>
 
           <button

@@ -26,6 +26,14 @@ export type UserProfile = components['schemas']['UserProfile']
 export type HandshakeResponse = components['schemas']['HandshakeResponse']
 export type AwakenAgentResponse = components['schemas']['AwakenAgentResponse']
 export type RotateCodeResponse = components['schemas']['RotateCodeResponse']
+export type CalendarEvent = components['schemas']['CalendarEvent']
+export type CalendarPrefs = components['schemas']['CalendarPrefs']
+export type CalendarSnapshot = components['schemas']['CalendarSnapshotResponse']
+export type CalendarAgentResponse = components['schemas']['CalendarAgentCommandResponse']
+export type UpdateCalendarEvent = components['schemas']['UpdateCalendarEventRequest']
+export type UpdateCalendarPrefs = components['schemas']['UpdateCalendarPrefsRequest']
+export type PushStatus = components['schemas']['PushStatusResponse']
+export type PushTestResponse = components['schemas']['PushTestResponse']
 export type AutonomyLevel = Goal['autonomy']
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
@@ -232,6 +240,66 @@ export const api = {
       body: form,
     })
   },
+
+  // Agentic Calendar & Web Push
+  getCalendar: () => request<CalendarSnapshot>('/api/calendar'),
+
+  calendarAgent: (instruction: string, timezone?: string) =>
+    request<CalendarAgentResponse>('/api/calendar/agent', {
+      method: 'POST',
+      body: JSON.stringify({
+        instruction,
+        timezone: timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
+        lang: getStoredLang(),
+      }),
+    }),
+
+  updateCalendarEvent: (eventId: string, patch: UpdateCalendarEvent) =>
+    request<CalendarEvent>(`/api/calendar/events/${eventId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteCalendarEvent: (eventId: string) =>
+    request<{ deleted: boolean }>(`/api/calendar/events/${eventId}`, {
+      method: 'DELETE',
+    }),
+
+  updateCalendarPrefs: (patch: UpdateCalendarPrefs) =>
+    request<CalendarPrefs>('/api/calendar/prefs', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  getPushStatus: () => request<PushStatus>('/api/push/status'),
+
+  subscribePush: (payload: {
+    endpoint: string
+    p256dh: string
+    auth: string
+    user_agent?: string
+    timezone?: string
+  }) =>
+    request<PushStatus>('/api/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        lang: getStoredLang(),
+        timezone:
+          payload.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
+      }),
+    }),
+
+  unsubscribePush: (endpoint: string) =>
+    request<PushStatus>('/api/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    }),
+
+  sendTestPush: () =>
+    request<PushTestResponse>('/api/push/test', {
+      method: 'POST',
+    }),
 
   eventsUrl: () => {
     const base = `${API_BASE}/api/events`

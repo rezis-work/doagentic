@@ -1,4 +1,4 @@
-const CACHE_NAME = 'do-agentic-shell-v1'
+const CACHE_NAME = 'do-agentic-shell-v2'
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -62,6 +62,60 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => cached)
       return cached || networkFetch
+    }),
+  )
+})
+
+// Native Web Push Notifications (Phone iOS/Android PWA + Desktop Browsers)
+self.addEventListener('push', (event) => {
+  let data = {
+    title: 'do. Agent Reminder',
+    body: 'You have an upcoming event on your calendar.',
+    url: '/?view=calendar',
+    tag: 'do-agentic',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+  }
+
+  try {
+    if (event.data) {
+      const parsed = event.data.json()
+      data = { ...data, ...parsed }
+    }
+  } catch {
+    if (event.data) {
+      data.body = event.data.text()
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: data.icon || '/icons/icon-192.png',
+      badge: data.badge || '/icons/icon-192.png',
+      tag: data.tag || 'do-agentic',
+      renotify: true,
+      vibrate: [140, 60, 140],
+      data: { url: data.url || '/?view=calendar', event_id: data.event_id || null },
+    }),
+  )
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/?view=calendar'
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {
+      for (const client of clientsList) {
+        if (client.url.startsWith(self.location.origin)) {
+          if ('navigate' in client) {
+            client.navigate(targetUrl).catch(() => {})
+          }
+          return client.focus()
+        }
+      }
+      return self.clients.openWindow(targetUrl)
     }),
   )
 })
