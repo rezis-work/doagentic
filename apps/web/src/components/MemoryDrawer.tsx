@@ -28,7 +28,7 @@ export function MemoryDrawer({ open, memories, onClose, onDelete }: MemoryDrawer
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', stiffness: 360, damping: 34 }}
-            className="fixed top-0 right-0 bottom-0 z-50 flex w-full max-w-md flex-col border-l border-white/10 bg-[#111319] p-6 shadow-2xl"
+            className="pb-safe fixed top-0 right-0 bottom-0 z-50 flex w-full max-w-md flex-col border-l border-white/10 bg-[#111319] px-5 pt-[max(1.5rem,env(safe-area-inset-top))] shadow-2xl sm:p-6"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">

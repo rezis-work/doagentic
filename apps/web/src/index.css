@@ -10,6 +10,8 @@
   html {
     background-color: #0b0c0f;
     overscroll-behavior-y: none;
+    overflow-x: clip;
+    max-width: 100%;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -20,6 +22,8 @@
       radial-gradient(ellipse 80% 50% at 50% -15%, rgba(245, 185, 82, 0.08), transparent),
       radial-gradient(ellipse 60% 40% at 85% 15%, rgba(63, 210, 155, 0.05), transparent);
     min-height: 100dvh;
+    overflow-x: clip;
+    max-width: 100%;
     padding-top: env(safe-area-inset-top);
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
@@ -76,4 +80,17 @@
 
 .agent-pulse-ring {
   animation: pulse-ring 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+@keyframes agent-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.agent-working-bar {
+  animation: agent-shimmer 1.8s ease-in-out infinite;
 }

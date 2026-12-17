@@ -33,15 +33,17 @@ export function ChoiceCardView({ goal, card, busy, onDecide }: Props) {
           return (
             <div
               key={opt.id}
-              className={`flex flex-col justify-between rounded-xl border p-4 transition-all ${
+              className={`flex min-w-0 flex-col justify-between rounded-xl border p-3.5 transition-all sm:p-4 ${
                 opt.recommended
                   ? 'border-amber-300/35 bg-amber-300/[0.04]'
                   : 'border-white/[0.08] bg-[#0E1015] hover:border-white/20'
               }`}
             >
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-[#F4F2EC] leading-snug">{opt.title}</h3>
+                  <h3 className="min-w-0 break-words text-sm font-semibold text-[#F4F2EC] leading-snug">
+                    {opt.title}
+                  </h3>
                   {opt.recommended && (
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-300/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
                       <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />
@@ -51,24 +53,28 @@ export function ChoiceCardView({ goal, card, busy, onDecide }: Props) {
                 </div>
 
                 {opt.price_or_metric && (
-                  <p className="mt-1.5 font-mono text-xs text-emerald-300">{opt.price_or_metric}</p>
+                  <p className="mt-1.5 break-words font-mono text-xs text-emerald-300">
+                    {opt.price_or_metric}
+                  </p>
                 )}
 
-                <p className="mt-2 text-xs leading-relaxed text-zinc-400">{opt.subtitle}</p>
+                <p className="mt-2 break-words text-xs leading-relaxed text-zinc-400">
+                  {opt.subtitle}
+                </p>
 
                 {opt.pros && opt.pros.length > 0 && (
                   <ul className="mt-3 space-y-1">
                     {opt.pros.map((pro, idx) => (
-                      <li key={idx} className="flex items-start gap-1.5 text-xs text-zinc-300">
+                      <li key={idx} className="flex min-w-0 items-start gap-1.5 text-xs text-zinc-300">
                         <Check className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" />
-                        <span>{pro}</span>
+                        <span className="min-w-0 break-words">{pro}</span>
                       </li>
                     ))}
                   </ul>
                 )}
 
                 {opt.tradeoff && (
-                  <p className="mt-2.5 border-t border-white/[0.05] pt-2 text-[11px] text-zinc-500">
+                  <p className="mt-2.5 break-words border-t border-white/[0.05] pt-2 text-[11px] text-zinc-500">
                     {t('tradeoff')} {opt.tradeoff}
                   </p>
                 )}

@@ -70,8 +70,8 @@ export function ActionButtonBar({ actions, size = 'md' }: ActionButtonBarProps) 
 
   const baseClass =
     size === 'sm'
-      ? 'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition'
-      : 'inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition'
+      ? 'inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition'
+      : 'inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition sm:px-3.5'
 
   const styleByKind = (kind: ActionButton['kind']) => {
     switch (kind) {
@@ -118,7 +118,7 @@ export function ActionButtonBar({ actions, size = 'md' }: ActionButtonBarProps) 
           return (
             <button key={act.id} type="button" onClick={() => downloadIcs(act)} className={cls}>
               {iconFor(act.kind)}
-              <span>{act.label}</span>
+              <span className="truncate">{act.label}</span>
             </button>
           )
         }
@@ -126,7 +126,7 @@ export function ActionButtonBar({ actions, size = 'md' }: ActionButtonBarProps) 
           return (
             <a key={act.id} href={buildMailtoHref(act)} className={cls}>
               {iconFor(act.kind)}
-              <span>{act.label}</span>
+              <span className="truncate">{act.label}</span>
             </a>
           )
         }
@@ -145,8 +145,8 @@ export function ActionButtonBar({ actions, size = 'md' }: ActionButtonBarProps) 
               }}
               className={cls}
             >
-              {isCopied ? <Check className="h-3.5 w-3.5" /> : iconFor(act.kind)}
-              <span>{isCopied ? 'Copied' : act.label}</span>
+              {isCopied ? <Check className="h-3.5 w-3.5 shrink-0" /> : iconFor(act.kind)}
+              <span className="truncate">{isCopied ? 'Copied' : act.label}</span>
             </button>
           )
         }
@@ -160,7 +160,7 @@ export function ActionButtonBar({ actions, size = 'md' }: ActionButtonBarProps) 
             className={cls}
           >
             {iconFor(act.kind)}
-            <span className="max-w-[220px] truncate">{act.label}</span>
+            <span className="max-w-[min(220px,70vw)] truncate">{act.label}</span>
           </a>
         )
       })}

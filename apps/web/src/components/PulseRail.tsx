@@ -37,7 +37,7 @@ export function PulseRail({
   const [tab, setTab] = useState<Tab>(initialTab)
 
   return (
-    <aside className="rounded-2xl border border-white/[0.08] bg-[#101218]/90 p-4">
+    <aside className="w-full min-w-0 rounded-2xl border border-white/[0.08] bg-[#101218]/90 p-3.5 sm:p-4">
       <div className="flex items-center gap-1 rounded-xl border border-white/[0.06] bg-[#0B0C0F] p-1">
         {(
           [
@@ -53,21 +53,21 @@ export function PulseRail({
               key={tabItem.id}
               type="button"
               onClick={() => setTab(tabItem.id)}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+              className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-medium transition sm:gap-1.5 sm:px-2 ${
                 active ? 'bg-white/[0.09] text-[#F4F2EC]' : 'text-zinc-500 hover:text-zinc-300'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">{tabItem.label}</span>
               {tabItem.count > 0 && (
-                <span className="font-mono text-[10px] text-zinc-400">{tabItem.count}</span>
+                <span className="shrink-0 font-mono text-[10px] text-zinc-400">{tabItem.count}</span>
               )}
             </button>
           )
         })}
       </div>
 
-      <div className="mt-4 max-h-[68vh] space-y-2.5 overflow-y-auto pr-1">
+      <div className="mt-4 space-y-2.5 lg:max-h-[68vh] lg:overflow-y-auto lg:pr-1">
         {tab === 'handled' && (
           <>
             {handledGoals.length === 0 ? (
@@ -82,11 +82,10 @@ export function PulseRail({
                     <motion.button
                       key={goal.id}
                       type="button"
-                      layout
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       onClick={() => onOpenDossier(goal.id)}
-                      className={`group w-full rounded-xl border p-3.5 text-left transition ${
+                      className={`group w-full min-w-0 rounded-xl border p-3.5 text-left transition ${
                         isSelected
                           ? 'border-emerald-400/45 bg-emerald-400/[0.07]'
                           : 'border-white/[0.07] bg-[#141720] hover:border-white/20 hover:bg-[#171B26]'
@@ -134,9 +133,9 @@ export function PulseRail({
                 {activities.map((act) => (
                   <div
                     key={act.id}
-                    className="rounded-lg border border-white/[0.05] bg-[#141720]/70 px-3 py-2"
+                    className="min-w-0 rounded-lg border border-white/[0.05] bg-[#141720]/70 px-3 py-2"
                   >
-                    <p className="text-[11px] leading-snug text-zinc-300">{act.message}</p>
+                    <p className="break-words text-[11px] leading-snug text-zinc-300">{act.message}</p>
                     <p className="mt-1 font-mono text-[10px] text-zinc-500">
                       {new Date(act.created_at).toLocaleTimeString([], {
                         hour: '2-digit',

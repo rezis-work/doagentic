@@ -78,22 +78,21 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
 
   return (
     <motion.article
-      layout
-      initial={{ opacity: 0, y: 18, scale: 0.98 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: -12, scale: 0.97 }}
-      transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-      className="relative overflow-hidden rounded-2xl border border-[#F96302]/35 bg-[#13151B] shadow-[0_24px_60px_-30px_rgba(0,0,0,0.9)]"
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -10 }}
+      transition={{ duration: 0.2 }}
+      className="relative w-full min-w-0 overflow-hidden rounded-2xl border border-[#F96302]/35 bg-[#13151B] shadow-[0_24px_60px_-30px_rgba(0,0,0,0.9)]"
     >
       {/* Bank of Georgia warm orange-amber accent */}
       <div className="h-[2px] w-full bg-gradient-to-r from-[#F96302] via-amber-300/80 to-transparent" />
 
-      <div className="p-5 sm:p-6">
+      <div className="p-4 sm:p-6">
         {/* Meta Row */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F96302]/35 bg-[#F96302]/15 px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wider text-orange-200">
-              <Landmark className="h-3 w-3" />
+              <Landmark className="h-3 w-3 shrink-0" />
               {t('bog_badge')}
             </span>
             <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] uppercase text-zinc-400">
@@ -114,18 +113,18 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
 
         {/* Headline & Agent Note */}
         <h2
-          className="mt-3 text-2xl sm:text-[26px] leading-tight text-[#F4F2EC]"
+          className="mt-3 break-words text-2xl sm:text-[26px] leading-tight text-[#F4F2EC]"
           style={{ fontFamily: 'var(--font-serif)' }}
         >
           {card.headline}
         </h2>
-        <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">{card.agent_note}</p>
+        <p className="mt-1.5 break-words text-sm leading-relaxed text-zinc-400">{card.agent_note}</p>
 
         {/* Fuel Gauge Bar */}
-        <div className="mt-4 rounded-xl border border-white/[0.07] bg-[#0C0E13] p-3.5">
-          <div className="flex items-center justify-between text-xs">
+        <div className="mt-4 min-w-0 rounded-xl border border-white/[0.07] bg-[#0C0E13] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
             <span className="inline-flex items-center gap-1.5 text-zinc-300">
-              <Flame className="h-3.5 w-3.5 text-amber-300" />
+              <Flame className="h-3.5 w-3.5 shrink-0 text-amber-300" />
               <span>
                 <strong>{card.tokens_remaining.toLocaleString()}</strong> {t('tokens_remaining')}
               </span>
@@ -143,9 +142,9 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
             />
           </div>
           {card.pending_intent && (
-            <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-amber-200/90">
+            <p className="mt-2.5 flex min-w-0 items-center gap-1.5 text-[11px] text-amber-200/90">
               <Sparkles className="h-3 w-3 shrink-0" />
-              <span className="truncate">
+              <span className="min-w-0 truncate">
                 {t('will_autorun')} “{card.pending_intent}”
               </span>
             </p>

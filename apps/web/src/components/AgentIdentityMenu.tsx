@@ -64,12 +64,12 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
       <AnimatePresence>
         {open && (
           <>
-            <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+            <div className="fixed inset-0 z-40 bg-black/40 sm:bg-transparent" onClick={() => setOpen(false)} />
             <motion.div
               initial={{ opacity: 0, y: 6, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 4, scale: 0.97 }}
-              className="absolute right-0 z-40 mt-2 w-80 rounded-2xl border border-white/10 bg-[#141720] p-4 shadow-2xl"
+              className="fixed top-[max(4.25rem,calc(env(safe-area-inset-top)+3.75rem))] right-3.5 left-3.5 z-50 rounded-2xl border border-white/10 bg-[#141720] p-4 shadow-2xl sm:absolute sm:top-auto sm:right-0 sm:left-auto sm:mt-2 sm:w-80"
             >
               <div className="flex items-center justify-between">
                 <p className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">

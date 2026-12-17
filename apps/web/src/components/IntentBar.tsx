@@ -81,7 +81,7 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
           : 'border-white/[0.09] bg-[#13151B]/90 shadow-[0_20px_60px_-25px_rgba(0,0,0,0.85)] focus-within:border-amber-300/40'
       }`}
     >
-      <div className="p-4 sm:p-5">
+      <div className="p-3.5 sm:p-5">
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -93,7 +93,7 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
           }}
           rows={2}
           placeholder={t('intent_placeholder')}
-          className="w-full resize-none bg-transparent text-[15px] sm:text-base text-[#F4F2EC] placeholder:text-zinc-500 focus:outline-none leading-relaxed"
+          className="w-full min-w-0 resize-none bg-transparent text-[15px] sm:text-base text-[#F4F2EC] placeholder:text-zinc-500 focus:outline-none leading-relaxed"
         />
 
         <AnimatePresence>
@@ -107,14 +107,14 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
               {attachments.map((att) => (
                 <span
                   key={att.key}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs text-zinc-300"
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs text-zinc-300"
                 >
-                  <Paperclip className="h-3 w-3 text-amber-300" />
-                  <span className="max-w-[180px] truncate">{att.filename}</span>
+                  <Paperclip className="h-3 w-3 shrink-0 text-amber-300" />
+                  <span className="max-w-[160px] truncate">{att.filename}</span>
                   <button
                     type="button"
                     onClick={() => setAttachments((prev) => prev.filter((a) => a.key !== att.key))}
-                    className="text-zinc-400 hover:text-white"
+                    className="shrink-0 text-zinc-400 hover:text-white"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -124,12 +124,12 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
           )}
         </AnimatePresence>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
-          <div className="flex items-center gap-1.5">
-            <span className="mr-1 hidden text-[11px] font-medium uppercase tracking-wider text-zinc-500 sm:inline">
+        <div className="mt-3 flex flex-col gap-2.5 border-t border-white/[0.06] pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+          <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
+            <span className="mr-1 hidden shrink-0 text-[11px] font-medium uppercase tracking-wider text-zinc-500 sm:inline">
               {t('agency')}
             </span>
-            <div className="inline-flex rounded-full border border-white/[0.08] bg-[#0B0C0F] p-0.5">
+            <div className="grid w-full grid-cols-3 rounded-full border border-white/[0.08] bg-[#0B0C0F] p-0.5 sm:inline-flex sm:w-auto">
               {AUTONOMY_MODES.map((m) => {
                 const Icon = m.icon
                 const active = autonomy === m.id
@@ -139,7 +139,7 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
                     type="button"
                     title={m.hint}
                     onClick={() => setAutonomy(m.id)}
-                    className={`relative flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1 text-xs font-medium transition-colors ${
+                    className={`relative flex min-w-0 items-center justify-center gap-1 rounded-full px-2 py-1.5 text-[11px] font-medium transition-colors sm:gap-1.5 sm:px-3 sm:py-1 sm:text-xs ${
                       active ? 'text-[#0B0C0F]' : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
@@ -150,55 +150,58 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
                         className="absolute inset-0 rounded-full bg-[#F4F2EC]"
                       />
                     )}
-                    <Icon className="relative z-10 h-3 w-3" />
-                    <span className="relative z-10">{m.label}</span>
+                    <Icon className="relative z-10 h-3 w-3 shrink-0" />
+                    <span className="relative z-10 truncate">{m.label}</span>
                   </button>
                 )
               })}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <VoiceRecorderButton
-              variant="pill"
-              disabled={submitting}
-              onTranscript={handleVoiceTranscript}
-              onError={(msg) => {
-                setVoiceError(msg)
-                setTimeout(() => setVoiceError(null), 5000)
-              }}
-            />
+          <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
+            <div className="flex items-center gap-1.5">
+              <VoiceRecorderButton
+                variant="pill"
+                disabled={submitting}
+                onTranscript={handleVoiceTranscript}
+                onError={(msg) => {
+                  setVoiceError(msg)
+                  setTimeout(() => setVoiceError(null), 5000)
+                }}
+              />
 
-            <input
-              ref={fileRef}
-              type="file"
-              multiple
-              accept="image/*,.txt,.md,.json,.csv"
-              className="hidden"
-              onChange={(e) => void handleFiles(e.target.files)}
-            />
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              disabled={uploading}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-300 transition hover:border-white/20 hover:bg-white/[0.07] disabled:opacity-50"
-            >
-              <Paperclip className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{uploading ? t('uploading') : t('attach')}</span>
-            </button>
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                accept="image/*,.txt,.md,.json,.csv"
+                className="hidden"
+                onChange={(e) => void handleFiles(e.target.files)}
+              />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={uploading}
+                aria-label={t('attach')}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 text-xs text-zinc-300 transition hover:border-white/20 hover:bg-white/[0.07] disabled:opacity-50 sm:h-auto sm:px-3 sm:py-1.5"
+              >
+                <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">{uploading ? t('uploading') : t('attach')}</span>
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={() => void submit()}
               disabled={!text.trim() || submitting}
-              className="inline-flex items-center gap-1.5 rounded-full bg-amber-300 px-4 py-1.5 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-amber-300 px-3.5 py-1.5 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-40 sm:px-4"
             >
               <span>{submitting ? t('delegating') : t('delegate')}</span>
-              <ArrowUpRight className="h-3.5 w-3.5" />
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
             </button>
           </div>
         </div>
-        {voiceError && <p className="mt-2 text-xs text-rose-300">{voiceError}</p>}
+        {voiceError && <p className="mt-2 break-words text-xs text-rose-300">{voiceError}</p>}
       </div>
     </div>
   )

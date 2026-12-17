@@ -144,9 +144,9 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
   }
 
   return (
-    <div className="relative flex min-h-dvh flex-col items-center justify-center px-4 py-12">
+    <div className="relative flex min-h-dvh w-full max-w-full flex-col items-center justify-center overflow-x-clip px-4 pt-16 pb-12">
       {/* Top-right Language Switcher */}
-      <div className="fixed top-5 right-5 z-20">
+      <div className="fixed top-[max(1rem,env(safe-area-inset-top))] right-4 z-20 sm:top-5 sm:right-5">
         <LanguageToggle />
       </div>
 
@@ -193,9 +193,9 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                   {t('gate_minted_label')}
                 </p>
 
-                <div className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0B0C0F] px-5 py-4">
+                <div className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0B0C0F] px-4 py-4 sm:px-5">
                   <KeyRound className="h-4 w-4 shrink-0 text-amber-300" />
-                  <code className="font-mono text-lg sm:text-xl tracking-wide text-amber-200 select-all">
+                  <code className="min-w-0 break-all font-mono text-base sm:text-xl tracking-wide text-amber-200 select-all">
                     {minted.agent_code}
                   </code>
                 </div>
@@ -235,8 +235,8 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
               exit={{ opacity: 0, y: -12 }}
               className="mt-8 space-y-4"
             >
-              <div className="rounded-2xl border border-white/[0.1] bg-[#13151B]/95 p-3 shadow-[0_24px_60px_-30px_rgba(0,0,0,0.95)] focus-within:border-amber-300/45 transition">
-                <div className="flex items-center gap-2">
+              <div className="rounded-2xl border border-white/[0.1] bg-[#13151B]/95 p-2.5 sm:p-3 shadow-[0_24px_60px_-30px_rgba(0,0,0,0.95)] focus-within:border-amber-300/45 transition">
+                <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
                   <input
                     type="text"
                     value={message}
@@ -246,7 +246,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                     }}
                     placeholder={t('gate_placeholder')}
                     autoFocus
-                    className="flex-1 bg-transparent px-3 py-2.5 text-sm sm:text-base text-[#F4F2EC] placeholder:text-zinc-500 focus:outline-none"
+                    className="min-w-0 flex-1 bg-transparent px-2.5 py-2.5 text-sm sm:px-3 sm:text-base text-[#F4F2EC] placeholder:text-zinc-500 focus:outline-none"
                   />
 
                   {speechSupported && (
@@ -268,7 +268,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                     type="button"
                     disabled={!message.trim() || busy}
                     onClick={() => void submitHandshake()}
-                    className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-amber-300 px-4 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200 disabled:opacity-40"
+                    className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-amber-300 px-3 sm:px-4 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200 disabled:opacity-40"
                   >
                     {busy ? (
                       <Loader2 className="h-4 w-4 animate-spin" />

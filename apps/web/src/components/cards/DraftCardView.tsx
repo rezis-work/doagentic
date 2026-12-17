@@ -41,16 +41,16 @@ export function DraftCardView({ goal, card, busy, onDecide }: Props) {
       busy={busy}
       onDecide={onDecide}
     >
-      <div className="rounded-xl border border-white/[0.08] bg-[#0C0E13] p-4">
+      <div className="min-w-0 rounded-xl border border-white/[0.08] bg-[#0C0E13] p-3.5 sm:p-4">
         {(card.recipient || card.subject) && (
           <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 border-b border-white/[0.06] pb-3 text-xs">
             {card.recipient && (
-              <span className="text-zinc-400">
+              <span className="break-words text-zinc-400">
                 {t('to_label')} <strong className="font-medium text-zinc-200">{card.recipient}</strong>
               </span>
             )}
             {card.subject && (
-              <span className="text-zinc-400">
+              <span className="break-words text-zinc-400">
                 {t('subject_label')} <strong className="font-medium text-zinc-200">{card.subject}</strong>
               </span>
             )}
@@ -61,14 +61,14 @@ export function DraftCardView({ goal, card, busy, onDecide }: Props) {
           value={body}
           onChange={(e) => setBody(e.target.value)}
           rows={Math.min(10, Math.max(4, body.split('\n').length + 1))}
-          className="w-full resize-y bg-transparent text-sm leading-relaxed text-[#F4F2EC] focus:outline-none"
+          className="w-full min-w-0 resize-y bg-transparent text-sm leading-relaxed text-[#F4F2EC] focus:outline-none"
         />
 
         {/* Instant 1-tap Tone Dials */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
+        <div className="mt-3 flex flex-col gap-3 border-t border-white/[0.06] pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
-              <Wand2 className="h-3 w-3" /> {t('tone_label')}
+              <Wand2 className="h-3 w-3 shrink-0" /> {t('tone_label')}
             </span>
             {(card.tone_chips ?? []).map((tone) => (
               <button
@@ -87,7 +87,7 @@ export function DraftCardView({ goal, card, busy, onDecide }: Props) {
             type="button"
             disabled={busy}
             onClick={() => void approveAndCopy()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-4 py-2 text-xs font-semibold text-[#0B0C0F] transition hover:bg-emerald-300 disabled:opacity-40"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-400 px-4 py-2 text-xs font-semibold text-[#0B0C0F] transition hover:bg-emerald-300 disabled:opacity-40 sm:w-auto"
           >
             {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             <span>{copied ? t('copied_approved') : t('approve_copy')}</span>

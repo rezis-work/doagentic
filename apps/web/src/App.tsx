@@ -386,23 +386,23 @@ export function App() {
     activeMissions.length > 0 || standaloneWorking.length > 0 || standaloneNeedsCall.length > 0
 
   return (
-    <div className="min-h-dvh px-4 pt-5 pb-24 sm:px-8 sm:pt-8 lg:pb-10">
-      <div className="mx-auto max-w-6xl">
+    <div className="min-h-dvh w-full max-w-full overflow-x-clip px-3.5 pt-4 pb-28 sm:px-8 sm:pt-8 lg:pb-10">
+      <div className="mx-auto w-full max-w-6xl">
         <InstallPwaBanner />
         {/* Top Horizon Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-4 pb-6">
-          <div className="flex items-center gap-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-2.5 pb-4 sm:gap-4 sm:pb-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
             <button
               type="button"
               onClick={() => setActiveDossierId(null)}
-              className="text-3xl tracking-tight text-[#F4F2EC]"
+              className="shrink-0 text-2xl tracking-tight text-[#F4F2EC] sm:text-3xl"
               style={{ fontFamily: 'var(--font-serif)' }}
             >
               do<span className="text-amber-300">.</span>
             </button>
             <span className="hidden h-4 w-[1px] bg-white/10 sm:inline-block" />
-            <div className="flex items-center gap-2 text-xs text-zinc-400">
-              <span className="relative flex h-2 w-2">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs text-zinc-400 sm:gap-2">
+              <span className="relative flex h-2 w-2 shrink-0">
                 {connected && (
                   <span className="agent-pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
                 )}
@@ -412,23 +412,25 @@ export function App() {
                   }`}
                 />
               </span>
-              <span>{connected ? `${user.agent_name} · ${t('live')}` : t('connecting')}</span>
-              <span className="hidden items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-500 sm:inline-flex">
+              <span className="truncate">
+                {connected ? `${user.agent_name} · ${t('live')}` : t('connecting')}
+              </span>
+              <span className="hidden shrink-0 items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-500 sm:inline-flex">
                 <HardDrive className="h-2.5 w-2.5" />
                 {storageMode === 'tigris' ? 'Tigris' : 'Local'}
               </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <LanguageToggle />
 
-            {/* Live Token Fuel Pill */}
+            {/* Live Token Fuel Pill (shown on desktop/tablet; mobile also has Fuel in bottom dock) */}
             {wallet && (
               <button
                 type="button"
                 onClick={() => setFuelOpen(true)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition sm:inline-flex sm:px-3 ${
                   wallet.tokens_remaining <= 0
                     ? 'border-rose-400/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
                     : wallet.pct_used >= 80
@@ -453,9 +455,10 @@ export function App() {
             <button
               type="button"
               onClick={() => setMemoryOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/25 bg-violet-400/10 px-3 py-1.5 text-xs font-medium text-violet-200 transition hover:bg-violet-400/20"
+              aria-label={t('memory')}
+              className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/25 bg-violet-400/10 px-2.5 py-1.5 text-xs font-medium text-violet-200 transition hover:bg-violet-400/20 sm:px-3"
             >
-              <Brain className="h-3.5 w-3.5" />
+              <Brain className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden sm:inline">{t('memory')}</span>
               {memories.length > 0 && (
                 <span className="font-mono text-[11px] text-violet-300">{memories.length}</span>
@@ -468,9 +471,10 @@ export function App() {
               type="button"
               onClick={() => void handleLock()}
               title={t('logout_lock')}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-400 transition hover:border-rose-400/35 hover:bg-rose-500/10 hover:text-rose-200"
+              aria-label={t('log_out')}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-zinc-400 transition hover:border-rose-400/35 hover:bg-rose-500/10 hover:text-rose-200 sm:px-3"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden sm:inline">{t('log_out')}</span>
             </button>
           </div>
@@ -483,16 +487,16 @@ export function App() {
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-300/25 bg-amber-300/[0.06] px-4 py-2.5 text-xs text-amber-100"
+              className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-300/25 bg-amber-300/[0.06] px-3.5 py-2.5 text-xs text-amber-100 sm:px-4"
             >
-              <span className="flex items-center gap-2">
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                {greeting}
+              <span className="flex min-w-0 flex-1 items-start gap-2 break-words">
+                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span className="min-w-0 break-words">{greeting}</span>
               </span>
               <button
                 type="button"
                 onClick={() => setGreeting(null)}
-                className="text-zinc-400 hover:text-white"
+                className="shrink-0 text-zinc-400 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -510,23 +514,24 @@ export function App() {
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/30 bg-emerald-400/[0.08] px-4 py-3"
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/30 bg-emerald-400/[0.08] px-3.5 py-3 sm:px-4"
             >
-              <div className="flex items-center gap-2.5 text-xs text-emerald-100">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                <span>
+              <div className="flex min-w-0 flex-1 items-start gap-2.5 text-xs text-emerald-100">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                <span className="min-w-0 break-words">
                   {t('outcome_ready')}{' '}
                   <strong>
                     {recentHandledBanner.artifact?.outcome_title || recentHandledBanner.title}
                   </strong>
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setActiveDossierId(recentHandledBanner.id)
                     setRecentHandledBanner(null)
+                    setMobileTab('stage')
                   }}
                   className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-[#0B0C0F] transition hover:bg-emerald-300"
                 >
@@ -546,8 +551,8 @@ export function App() {
         </AnimatePresence>
 
         {/* Main Living Stage Grid */}
-        <main className="mt-6 grid gap-6 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_330px]">
-          <section className={`space-y-6 ${mobileTab !== 'stage' && !selectedDossier ? 'hidden lg:block' : ''}`}>
+        <main className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 sm:gap-6 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_330px]">
+          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab !== 'stage' && !selectedDossier ? 'hidden lg:block' : ''}`}>
             {selectedDossier ? (
               <OutcomeDossier
                 goal={selectedDossier}
@@ -564,7 +569,7 @@ export function App() {
                       initial={{ opacity: 0, y: -8 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: -8 }}
-                      className="space-y-2.5"
+                      className="min-w-0 space-y-2.5"
                     >
                       <p className="font-mono text-[11px] uppercase tracking-widest text-emerald-300/80">
                         {t('agent_working')}
@@ -572,43 +577,50 @@ export function App() {
                       {standaloneWorking.map((goal) => (
                         <motion.div
                           key={goal.id}
-                          layout
-                          initial={{ opacity: 0, scale: 0.98 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={{ opacity: 0, scale: 0.96 }}
-                          className="flex items-center justify-between gap-4 rounded-xl border border-emerald-400/20 bg-emerald-400/[0.04] px-4 py-3"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          className="relative w-full min-w-0 overflow-hidden rounded-xl border border-emerald-400/25 bg-emerald-400/[0.04]"
                         >
-                          <div className="flex min-w-0 items-center gap-3">
-                            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-emerald-400" />
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-medium text-[#F4F2EC]">
-                                {goal.title}
-                              </p>
-                              <p className="truncate font-mono text-[11px] text-emerald-200/80">
-                                {goal.current_step || t('preparing_surface')}
-                              </p>
-                            </div>
+                          {/* Subtle animated top shimmer bar */}
+                          <div className="h-[2px] w-full overflow-hidden bg-emerald-400/10">
+                            <div className="agent-working-bar h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-emerald-400 to-transparent" />
                           </div>
-                          <div className="flex shrink-0 items-center gap-2">
-                            <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-0.5 font-mono text-[10px] uppercase text-emerald-200">
-                              {goal.autonomy}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => void handleReopen(goal.id)}
-                              title={t('restart_goal')}
-                              className="rounded-md p-1 text-zinc-500 transition hover:bg-white/10 hover:text-amber-200"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteGoal(goal.id)}
-                              title={t('cancel_remove')}
-                              className="rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-300"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
+
+                          <div className="flex flex-col gap-2 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4">
+                            <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center sm:gap-3">
+                              <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-emerald-400 sm:mt-0" />
+                              <div className="min-w-0 flex-1">
+                                <p className="line-clamp-2 break-words text-sm font-medium text-[#F4F2EC] sm:truncate">
+                                  {goal.title}
+                                </p>
+                                <p className="mt-0.5 line-clamp-2 break-words font-mono text-[11px] leading-snug text-emerald-200/80">
+                                  {goal.current_step || t('preparing_surface')}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-emerald-400/10 pt-2 sm:border-0 sm:pt-0 sm:gap-2">
+                              <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-0.5 font-mono text-[10px] uppercase text-emerald-200">
+                                {goal.autonomy}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleReopen(goal.id)}
+                                title={t('restart_goal')}
+                                className="rounded-md p-1.5 text-zinc-400 transition hover:bg-white/10 hover:text-amber-200 sm:p-1"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteGoal(goal.id)}
+                                title={t('cancel_remove')}
+                                className="rounded-md p-1.5 text-zinc-400 transition hover:bg-rose-500/10 hover:text-rose-300 sm:p-1"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
                         </motion.div>
                       ))}
@@ -619,7 +631,7 @@ export function App() {
                 {/* Active Living Missions (Center Stage!) */}
                 <AnimatePresence>
                   {activeMissions.length > 0 && (
-                    <div className="space-y-4">
+                    <div className="min-w-0 space-y-4">
                       {activeMissions.map((goal) => (
                         <MissionWorkspace
                           key={goal.id}
@@ -636,9 +648,9 @@ export function App() {
                 </AnimatePresence>
 
                 {/* Center Stage: Needs Your Call (Standalone Decision Deck) */}
-                <div>
+                <div className="min-w-0">
                   {(standaloneNeedsCall.length > 0 || !hasStageActivity) && (
-                    <div className="mb-3 flex items-center justify-between">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <p className="font-mono text-[11px] uppercase tracking-widest text-amber-200/80">
                         {t('needs_your_call')}
                       </p>
@@ -654,8 +666,8 @@ export function App() {
                       {t('loading_stage')}
                     </div>
                   ) : standaloneNeedsCall.length > 0 ? (
-                    <div className="space-y-4">
-                      <AnimatePresence mode="popLayout">
+                    <div className="min-w-0 space-y-4">
+                      <AnimatePresence>
                         {standaloneNeedsCall.map((goal) => (
                           <MorphingCard
                             key={goal.id}
@@ -672,7 +684,7 @@ export function App() {
                       </AnimatePresence>
                     </div>
                   ) : !hasStageActivity ? (
-                    <div className="rounded-2xl border border-dashed border-white/[0.09] bg-[#101218]/60 p-8 text-center">
+                    <div className="rounded-2xl border border-dashed border-white/[0.09] bg-[#101218]/60 p-5 text-center sm:p-8">
                       <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-amber-300/20 bg-amber-300/10 text-amber-200">
                         <Sparkles className="h-5 w-5" />
                       </div>
@@ -692,12 +704,12 @@ export function App() {
                             key={item.label}
                             type="button"
                             onClick={() => void handleDropIntent(item.prompt, item.autonomy, [])}
-                            className="group rounded-xl border border-white/[0.07] bg-[#141720] p-3.5 transition hover:border-amber-300/35 hover:bg-amber-300/[0.04]"
+                            className="group min-w-0 rounded-xl border border-white/[0.07] bg-[#141720] p-3.5 transition hover:border-amber-300/35 hover:bg-amber-300/[0.04]"
                           >
                             <p className="font-mono text-[10px] uppercase tracking-wider text-amber-200/80">
                               {item.label}
                             </p>
-                            <p className="mt-1.5 text-xs leading-relaxed text-zinc-300 group-hover:text-white">
+                            <p className="mt-1.5 break-words text-xs leading-relaxed text-zinc-300 group-hover:text-white">
                               “{item.prompt}”
                             </p>
                           </button>
@@ -711,7 +723,7 @@ export function App() {
           </section>
 
           {/* Right Rail: Quiet Handled Index, Live Pulse & Deferred */}
-          <div className={mobileTab === 'stage' || Boolean(selectedDossier) ? 'hidden lg:block' : 'block'}>
+          <div className={`min-w-0 ${mobileTab === 'stage' || Boolean(selectedDossier) ? 'hidden lg:block' : 'block'}`}>
             <PulseRail
               key={mobileTab}
               initialTab={mobileTab === 'pulse' ? 'pulse' : 'handled'}
@@ -737,7 +749,7 @@ export function App() {
       {/* Mobile-Native Frosted Bottom Navigation Dock with Center Voice Orb */}
       <nav
         aria-label="Mobile navigation"
-        className="pb-safe fixed right-0 bottom-0 left-0 z-30 border-t border-white/[0.08] bg-[#0B0C0F]/92 px-2 pt-2 backdrop-blur-xl lg:hidden"
+        className="pb-safe fixed right-0 bottom-0 left-0 z-30 border-t border-white/[0.08] bg-[#0B0C0F]/94 px-2 pt-2 backdrop-blur-xl lg:hidden"
       >
         <div className="mx-auto grid max-w-md grid-cols-5 items-center gap-1">
           <button
@@ -746,14 +758,19 @@ export function App() {
               setMobileTab('stage')
               setActiveDossierId(null)
             }}
-            className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition ${
+            className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
               mobileTab === 'stage' && !selectedDossier
                 ? 'bg-amber-300/12 text-amber-200'
                 : 'text-zinc-400'
             }`}
           >
-            <Sparkles className="h-4 w-4" />
-            <span>{t('stage')}</span>
+            <div className="relative">
+              <Sparkles className="h-4 w-4 shrink-0" />
+              {standaloneWorking.length > 0 && (
+                <span className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-emerald-400" />
+              )}
+            </div>
+            <span className="max-w-full truncate">{t('stage')}</span>
           </button>
 
           <button
@@ -762,21 +779,25 @@ export function App() {
               setActiveDossierId(null)
               setMobileTab('handled')
             }}
-            className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition ${
+            className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
               mobileTab === 'handled'
                 ? 'bg-emerald-400/12 text-emerald-200'
                 : 'text-zinc-400'
             }`}
           >
-            <CheckCircle2 className="h-4 w-4" />
-            <span>
-              {t('handled')}
-              {handledGoals.length > 0 ? ` · ${handledGoals.length}` : ''}
-            </span>
+            <div className="relative">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              {handledGoals.length > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-emerald-400 px-1 font-mono text-[8px] font-bold text-[#0B0C0F]">
+                  {handledGoals.length}
+                </span>
+              )}
+            </div>
+            <span className="max-w-full truncate">{t('handled')}</span>
           </button>
 
           {/* Center Floating Voice Delegation Orb */}
-          <div className="flex flex-col items-center justify-center">
+          <div className="flex min-w-0 flex-col items-center justify-center">
             <VoiceRecorderButton
               variant="fab"
               onTranscript={async (spoken) => {
@@ -797,21 +818,23 @@ export function App() {
               setActiveDossierId(null)
               setMobileTab('pulse')
             }}
-            className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition ${
+            className={`flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
               mobileTab === 'pulse' ? 'bg-white/[0.08] text-white' : 'text-zinc-400'
             }`}
           >
-            <Activity className="h-4 w-4" />
-            <span>{t('pulse')}</span>
+            <Activity className="h-4 w-4 shrink-0" />
+            <span className="max-w-full truncate">{t('pulse')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setFuelOpen(true)}
-            className="flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-zinc-400 transition active:bg-white/10"
+            className="flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium text-zinc-400 transition active:bg-white/10"
           >
-            <Flame className="h-4 w-4 text-amber-300" />
-            <span>{wallet ? formatFuel(wallet.tokens_remaining) : t('fuel')}</span>
+            <Flame className="h-4 w-4 shrink-0 text-amber-300" />
+            <span className="max-w-full truncate">
+              {wallet ? formatFuel(wallet.tokens_remaining) : t('fuel')}
+            </span>
           </button>
         </div>
       </nav>
