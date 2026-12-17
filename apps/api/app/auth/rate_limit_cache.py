@@ -257,5 +257,14 @@ class DistributedGuardAndCache:
             self._mem_cache = {k: v for k, v in self._mem_cache.items() if v[0] > now}
         self._mem_cache[key] = (time.time() + ttl_sec, value)
 
+    async def get_json(self, key: str) -> Any | None:
+        return await self.cache_get(key)
+
+    async def set_json(self, key: str, value: Any, ttl_seconds: int = 600) -> None:
+        await self.cache_set(key, value, ttl_sec=ttl_seconds)
+
+    async def delete_key(self, key: str) -> None:
+        await self.cache_delete(key)
+
 
 guard_cache = DistributedGuardAndCache()
