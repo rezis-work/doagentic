@@ -354,15 +354,8 @@ async def auth_handshake(payload: HandshakeRequest, request: Request) -> Handsha
             suggested_code=generate_agent_code(),
         )
 
-    lookup = code_lookup_digest(normalized)
-    record = await db.get_user_record_by_code_lookup(lookup)
-    if not record:
-        record = await db.get_user_record_by_code_lookup(legacy_code_lookup_digest(normalized))
-
-    if record and verify_agent_code(normalized, record["code_hash"]):
-        if not is_pq_hash(record["code_hash"]) or record["code_lookup"] != lookup:
-            await db.update_user_code(record["id"], lookup, hash_agent_code(normalized))
-
+    record, matched_code = await _find_user_by_candidate_codes([payload.message])
+    if record and matched_code:
         await guard_cache.record_auth_success(ip)
         raw_token = await _issue_pq_session(record["id"])
         vp = record.get("voiceprint_json") or {}
@@ -413,6 +406,38 @@ def _translit_ka_to_latin(text: str) -> str:
     return "".join(_KA_TO_LATIN.get(ch, ch) for ch in text)
 
 
+_LATIN_DIGRAPHS_TO_KA = (
+    ("dz", "ძ"), ("ts", "ც"), ("ch", "ჩ"), ("sh", "შ"),
+    ("gh", "ღ"), ("kh", "ხ"), ("zh", "ჟ"), ("ph", "ფ"), ("th", "თ"),
+)
+_LATIN_SINGLE_TO_KA = {
+    "a": "ა", "b": "ბ", "g": "გ", "d": "დ", "e": "ე", "v": "ვ", "z": "ზ",
+    "t": "თ", "i": "ი", "k": "კ", "l": "ლ", "m": "მ", "n": "ნ", "o": "ო",
+    "p": "პ", "r": "რ", "s": "ს", "u": "უ", "f": "ფ", "q": "ქ", "j": "ჯ",
+    "h": "ჰ", "c": "ც", "w": "ვ", "y": "ყ", "x": "ხ",
+}
+
+
+def _translit_latin_to_ka(text: str) -> str:
+    s = text.lower()
+    out: list[str] = []
+    i = 0
+    while i < len(s):
+        matched = False
+        if i + 1 < len(s):
+            pair = s[i : i + 2]
+            for lat, ka in _LATIN_DIGRAPHS_TO_KA:
+                if pair == lat:
+                    out.append(ka)
+                    i += 2
+                    matched = True
+                    break
+        if not matched:
+            out.append(_LATIN_SINGLE_TO_KA.get(s[i], s[i]))
+            i += 1
+    return "".join(out)
+
+
 def _expand_code_candidates(candidates: list[str]) -> list[str]:
     """
     Deterministically expand spoken code candidates into mechanical spacing/hyphen/script variants
@@ -421,7 +446,7 @@ def _expand_code_candidates(candidates: list[str]) -> list[str]:
       - 'tbilisi2026' <-> 'tbilisi-2026'
       - 'tbilisi-voice-13-e-1' -> 'tbilisi-voice-13e1'
       - 'amber-cedar-origami-48-20' -> 'amber-cedar-origami-4820'
-      - 'თბილისი-2026' -> 'tbilisi-2026'
+      - 'თბილისი-2026' <-> 'tbilisi-2026' (bidirectional Georgian <-> Latin!)
     """
     out: list[str] = []
     seen: set[str] = set()
@@ -444,24 +469,33 @@ def _expand_code_candidates(candidates: list[str]) -> list[str]:
         # Join trailing short digit/alphanumeric segments: 48-20 -> 4820, 13-e-1 -> 13e1
         parts = base.split("-")
         if len(parts) >= 2:
-            # Collapse runs of numeric or 1-2 char tokens at the end
             tail_idx = len(parts)
             while tail_idx > 1 and (parts[tail_idx - 1].isdigit() or len(parts[tail_idx - 1]) <= 2):
                 tail_idx -= 1
             if tail_idx < len(parts) - 1:
                 joined_tail = parts[:tail_idx] + ["".join(parts[tail_idx:])]
                 push("-".join(joined_tail))
-            # Join letter-digit hyphen at the very end: tbilisi-2026 -> tbilisi2026
             if parts[-1].isdigit():
                 push("-".join(parts[:-2] + [parts[-2] + parts[-1]]) if len(parts) >= 2 else base)
         # Strip all hyphens
         push(base.replace("-", ""))
-        # Georgian Mkhedruli -> Latin romanization
-        if any("\u10d0" <= ch <= "\u10fa" for ch in base):
+        # Bidirectional Georgian <-> Latin transliteration
+        has_ka = any("\u10d0" <= ch <= "\u10fa" for ch in base)
+        has_lat = any("a" <= ch <= "z" for ch in base)
+        if has_ka:
             lat = _translit_ka_to_latin(base)
             push(lat)
             push(lat.replace("-", ""))
-    return out[:28]
+        if has_lat:
+            ka = _translit_latin_to_ka(base)
+            push(ka)
+            push(ka.replace("-", ""))
+            # Also handle common Georgian t/k/p variants (თ<->ტ, კ<->ქ)
+            if "თ" in ka:
+                push(ka.replace("თ", "ტ"))
+            if "კ" in ka:
+                push(ka.replace("კ", "ქ"))
+    return out[:40]
 
 
 async def _find_user_by_candidate_codes(candidates: list[str]) -> tuple[dict[str, Any] | None, str | None]:
@@ -520,7 +554,7 @@ async def auth_voice_handshake(
         )
 
     # Layer 1 Cache: identical audio clip -> skip OpenAI transcription & DSP completely
-    audio_cache_key = f"vauth2:aud:{hint_lang}:{sha3_key(data)}"
+    audio_cache_key = f"vauth3:aud:{hint_lang}:{sha3_key(data)}"
     cached_audio = await guard_cache.cache_get(audio_cache_key)
     cache_hit = False
 
@@ -577,7 +611,7 @@ async def auth_voice_handshake(
         )
 
     # Layer 2 Cache: AI spoken-code extraction keyed by transcript hash
-    ext_cache_key = f"vauth2:ext:{sha3_key(transcript.lower())}"
+    ext_cache_key = f"vauth3:ext:{hint_lang}:{sha3_key(transcript.lower())}"
     cached_ext = await guard_cache.cache_get(ext_cache_key)
     if cached_ext is not None:
         candidate_codes: list[str] = list(cached_ext.get("candidate_codes") or [])
@@ -1781,7 +1815,7 @@ async def transcribe_voice(
         raise HTTPException(status_code=413, detail="Audio clip too large (12MB max)")
 
     # Cache identical audio clips so accidental double-sends cost 0 tokens
-    cache_key = f"vtx:{effective_lang}:{sha3_key(data)}"
+    cache_key = f"vtx2:{effective_lang}:{sha3_key(data)}"
     cached = await guard_cache.cache_get(cache_key)
     if cached is not None:
         return TranscriptionResponse(

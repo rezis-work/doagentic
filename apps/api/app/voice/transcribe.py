@@ -47,15 +47,15 @@ async def transcribe_audio_bilingual(
 
     if context == "auth":
         prompt = (
-            "ქართული და ინგლისური მეტყველება. მომხმარებელი ამბობს საიდუმლო კოდს შესასვლელად, მაგალითად: გამარჯობა ატლას, ჩემი კოდია, amber-cedar-origami-4820, ციფრები და სიტყვები."
+            "მომხმარებელი ლაპარაკობს ქართულად (ქართული ასოებით დაწერე). ის ამბობს საიდუმლო კოდს ან სახელს, მაგალითად: გამარჯობა, ჩემი კოდია თბილისი 2026, რეზი, ატლასი."
             if hint_lang == "ka"
-            else "Bilingual English and Georgian (ქართული) speech. The speaker is saying their secret agent access code or passphrase (words, hyphens, and digits) to unlock their personal AI agent."
+            else "The speaker is speaking in English (transcribe in English Latin letters). They are saying their secret agent access code or passphrase (words, hyphens, and digits) to unlock their personal AI agent."
         )
     else:
         prompt = (
-            "ქართული მეტყველება: თბილისი, შეხვედრა, კალენდარი, შემახსენე, საჩუქარი, საქართველოს ბანკი, ტოკენები, წერილი, დაგეგმე."
+            "ქართული მეტყველება (დაწერე ქართული ასოებით): თბილისი, შეხვედრა, კალენდარი, შემახსენე, საჩუქარი, საქართველოს ბანკი, ტოკენები, წერილი, დაგეგმე."
             if hint_lang == "ka"
-            else "Natural speech in English or Georgian (ქართული). Personal AI tasks, reminders, calendar schedules, gifts, travel, emails."
+            else "Natural speech in English. Personal AI tasks, reminders, calendar schedules, gifts, travel, emails."
         )
 
     cfg = get_settings()
@@ -69,12 +69,9 @@ async def transcribe_audio_bilingual(
                 "model": model_name,
                 "file": (filename, data, ct),
                 "prompt": prompt,
+                # Always transcribe in the language the user selected (ქარ -> Georgian script, EN -> English script)
+                "language": "ka" if hint_lang == "ka" else "en",
             }
-            # Only pin language for Stage tasks when user explicitly chose Georgian UI.
-            # For Auth, ALWAYS allow bilingual auto-detect so users can speak Georgian intros
-            # with English codes ("ჩემი კოდია amber cedar origami 4820") OR pure Georgian codes ("თბილისი 2026")!
-            if hint_lang == "ka" and context != "auth":
-                kwargs["language"] = "ka"
             resp = await client.audio.transcriptions.create(**kwargs)
             text = (getattr(resp, "text", "") or "").strip()
             detected = detect_script_lang(text, hint_lang)
@@ -130,7 +127,9 @@ Extract up to 8 plausible secret access code candidates (MOST LIKELY FIRST):
    - "ორი ათას ოცდაექვსი" -> "2026"
    - "four eight two zero" -> "4820"
 3. HOMOPHONE & PHONETIC SNAPPING: If the speaker clearly said a 3-word + 4-digit code whose words sound like the built-in vocabulary above (e.g. "seeder"/"cider"/"სიდარ" -> "cedar", "breathe" -> "breeze", "stage" -> "sage", "ლანტერნ" -> "lantern", "ამბერ" -> "amber"), include the snapped vocabulary candidate FIRST, AND also include the literal spoken words as another candidate!
-4. GEORGIAN <-> LATIN TRANSLITERATION: If the user spoke a Georgian word + number (e.g. "თბილისი 2026") OR spoke Latin words that were transcribed in Georgian (or vice versa), include BOTH the Georgian script candidate ("თბილისი-2026") AND the Latin candidate ("tbilisi-2026")!
+4. GEORGIAN <-> LATIN BIDIRECTIONAL SPELLING (VERY IMPORTANT):
+   - If the transcript is in English/Latin letters (e.g. "sakartvelo 2026", "tbilisi", "giorgi 123", "mze 42") and sounds like a Georgian word, ALWAYS ALSO include the proper Georgian Mkhedruli spelling candidate (e.g. "საქართველო-2026", "თბილისი", "გიორგი-123", "მზე-42")!
+   - Conversely, if the transcript is in Georgian letters (e.g. "ამბერ სიდარ 4820", "თბილისი 2026"), ALWAYS include BOTH the exact Georgian script ("თბილისი-2026") AND the English/Latin spelling ("amber-cedar-4820", "tbilisi-2026")!
 5. If the user spoke a single joined word+digits (e.g. "tbilisi2026" or "rezi1234"), include both "tbilisi2026" and "tbilisi-2026".
 6. If the transcript is just noise or has no code at all, return empty `candidate_codes` and `intent: "unclear"`."""
 
