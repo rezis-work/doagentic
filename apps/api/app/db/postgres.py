@@ -1,0 +1,898 @@
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
+from pydantic import TypeAdapter
+
+from app.config import get_settings
+from app.schemas.models import (
+    ActivityEvent,
+    AttachmentMeta,
+    AutonomyLevel,
+    DecisionCardPayload,
+    FinalArtifact,
+    GoalResponse,
+    GoalStatus,
+    MemoryItem,
+    MissionState,
+    PaymentOrderSummary,
+    TokenUsageEntry,
+    TokenWallet,
+    UserProfile,
+)
+
+_card_adapter = TypeAdapter(DecisionCardPayload)
+
+
+def _format_vector(embedding: list[float]) -> str:
+    return "[" + ",".join(f"{x:.8f}" for x in embedding) + "]"
+
+
+class Database:
+    def __init__(self) -> None:
+        self.settings = get_settings()
+        self.pool: AsyncConnectionPool | None = None
+
+    async def open(self) -> None:
+        self.pool = AsyncConnectionPool(
+            conninfo=self.settings.normalized_database_url,
+            min_size=1,
+            max_size=10,
+            open=False,
+            kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        )
+        await self.pool.open()
+        await self.init_schema()
+
+    async def close(self) -> None:
+        if self.pool is not None:
+            await self.pool.close()
+            self.pool = None
+
+    async def init_schema(self) -> None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute("CREATE EXTENSION IF NOT EXISTS vector;")
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL DEFAULT 'Director',
+                    agent_name TEXT NOT NULL DEFAULT 'Atlas',
+                    code_lookup TEXT UNIQUE NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    plan_tier TEXT NOT NULL DEFAULT 'free',
+                    tokens_limit BIGINT NOT NULL DEFAULT 50000,
+                    tokens_used BIGINT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_tier TEXT NOT NULL DEFAULT 'free';")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_limit BIGINT NOT NULL DEFAULT 50000;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_used BIGINT NOT NULL DEFAULT 0;")
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS token_ledger (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    goal_id TEXT,
+                    operation TEXT NOT NULL,
+                    prompt_tokens INT NOT NULL DEFAULT 0,
+                    completion_tokens INT NOT NULL DEFAULT 0,
+                    total_tokens INT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ledger_user_created ON token_ledger (user_id, created_at DESC);"
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS payment_orders (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    plan_id TEXT NOT NULL,
+                    tokens_amount BIGINT NOT NULL,
+                    amount_gel NUMERIC(10, 2) NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'GEL',
+                    provider TEXT NOT NULL,
+                    bog_order_id TEXT,
+                    redirect_url TEXT,
+                    goal_id TEXT,
+                    pending_intent TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    paid_at TIMESTAMPTZ
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_orders_user_created ON payment_orders (user_id, created_at DESC);"
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_orders_bog_id ON payment_orders (bog_order_id);"
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pq_keys (
+                    key_id TEXT PRIMARY KEY,
+                    algorithm TEXT NOT NULL,
+                    public_key BYTEA NOT NULL,
+                    secret_key BYTEA NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    expires_at TIMESTAMPTZ NOT NULL,
+                    expires_epoch BIGINT,
+                    pq_signature BYTEA,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS expires_epoch BIGINT;")
+            await conn.execute("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS pq_signature BYTEA;")
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS goals (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT,
+                    thread_id TEXT NOT NULL,
+                    raw_intent TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'working',
+                    autonomy TEXT NOT NULL DEFAULT 'prep',
+                    current_step TEXT,
+                    card_json JSONB,
+                    mission_json JSONB,
+                    artifact_json JSONB,
+                    attachments_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    recalled_memories_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute("ALTER TABLE goals ADD COLUMN IF NOT EXISTS mission_json JSONB;")
+            await conn.execute("ALTER TABLE goals ADD COLUMN IF NOT EXISTS user_id TEXT;")
+            await conn.execute("CREATE INDEX IF NOT EXISTS idx_goals_user ON goals (user_id, updated_at DESC);")
+
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS activity_events (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT,
+                    goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+                    message TEXT NOT NULL,
+                    step_type TEXT NOT NULL DEFAULT 'info',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute("ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS user_id TEXT;")
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_activity_user_created ON activity_events (user_id, created_at DESC);"
+            )
+
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS memories (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT,
+                    content TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'preference',
+                    embedding vector(1536) NOT NULL,
+                    source_goal_id TEXT REFERENCES goals(id) ON DELETE SET NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute("ALTER TABLE memories ADD COLUMN IF NOT EXISTS user_id TEXT;")
+            await conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_user ON memories (user_id);")
+
+    # ---------- Users & Sessions ----------
+
+    @staticmethod
+    def _row_to_user(row: dict[str, Any]) -> UserProfile:
+        return UserProfile(
+            id=row["id"],
+            display_name=row["display_name"],
+            agent_name=row["agent_name"],
+            created_at=row["created_at"],
+        )
+
+    async def create_user(
+        self,
+        display_name: str,
+        agent_name: str,
+        code_lookup: str,
+        code_hash: str,
+    ) -> UserProfile:
+        assert self.pool is not None
+        user_id = f"usr_{uuid.uuid4().hex[:12]}"
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO users (id, display_name, agent_name, code_lookup, code_hash)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING *;
+                """,
+                (user_id, display_name, agent_name, code_lookup, code_hash),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return self._row_to_user(row)
+
+    async def get_user_record_by_code_lookup(self, code_lookup: str) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT * FROM users WHERE code_lookup = %s;", (code_lookup,))
+            return await cur.fetchone()
+
+    async def update_user_code(self, user_id: str, code_lookup: str, code_hash: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "UPDATE users SET code_lookup = %s, code_hash = %s WHERE id = %s;",
+                (code_lookup, code_hash, user_id),
+            )
+            return cur.rowcount > 0
+
+    async def get_or_create_pq_keypair(
+        self,
+        key_id: str,
+        algorithm: str,
+        generator_fn: Any,
+    ) -> tuple[bytes, bytes]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT public_key, secret_key FROM pq_keys WHERE key_id = %s;",
+                (key_id,),
+            )
+            row = await cur.fetchone()
+            if row:
+                return bytes(row["public_key"]), bytes(row["secret_key"])
+            pk, sk = generator_fn()
+            await conn.execute(
+                """
+                INSERT INTO pq_keys (key_id, algorithm, public_key, secret_key)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (key_id) DO NOTHING;
+                """,
+                (key_id, algorithm, pk, sk),
+            )
+            cur2 = await conn.execute(
+                "SELECT public_key, secret_key FROM pq_keys WHERE key_id = %s;",
+                (key_id,),
+            )
+            row2 = await cur2.fetchone()
+            assert row2 is not None
+            return bytes(row2["public_key"]), bytes(row2["secret_key"])
+
+    async def create_session(
+        self,
+        user_id: str,
+        token_hash: str,
+        *,
+        expires_at: datetime,
+        expires_epoch: int,
+        pq_signature: bytes,
+    ) -> None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                INSERT INTO sessions (token_hash, user_id, expires_at, expires_epoch, pq_signature)
+                VALUES (%s, %s, %s, %s, %s);
+                """,
+                (token_hash, user_id, expires_at, expires_epoch, pq_signature),
+            )
+            await conn.execute("UPDATE users SET last_seen_at = NOW() WHERE id = %s;", (user_id,))
+
+    async def get_session_record(self, token_hash: str) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT u.*, s.token_hash, s.expires_epoch, s.pq_signature
+                FROM sessions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.token_hash = %s AND s.expires_at > NOW();
+                """,
+                (token_hash,),
+            )
+            return await cur.fetchone()
+
+    async def delete_session(self, token_hash: str) -> None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute("DELETE FROM sessions WHERE token_hash = %s;", (token_hash,))
+
+    # ---------- Goals ----------
+
+    @staticmethod
+    def _row_to_goal(row: dict[str, Any]) -> GoalResponse:
+        card = None
+        if row.get("card_json"):
+            try:
+                card = _card_adapter.validate_python(row["card_json"])
+            except Exception:
+                card = None
+
+        mission = None
+        if row.get("mission_json"):
+            try:
+                mission = MissionState.model_validate(row["mission_json"])
+            except Exception:
+                mission = None
+
+        artifact = None
+        if row.get("artifact_json"):
+            try:
+                artifact = FinalArtifact.model_validate(row["artifact_json"])
+            except Exception:
+                artifact = None
+
+        attachments = [
+            AttachmentMeta.model_validate(a) for a in (row.get("attachments_json") or [])
+        ]
+        recalled = list(row.get("recalled_memories_json") or [])
+
+        return GoalResponse(
+            id=row["id"],
+            raw_intent=row["raw_intent"],
+            title=row["title"],
+            status=row["status"],
+            autonomy=row["autonomy"],
+            current_step=row.get("current_step"),
+            card=card,
+            mission=mission,
+            artifact=artifact,
+            attachments=attachments,
+            recalled_memories=recalled,
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    async def create_goal(
+        self,
+        user_id: str,
+        raw_intent: str,
+        autonomy: AutonomyLevel,
+        attachments: list[AttachmentMeta],
+    ) -> GoalResponse:
+        assert self.pool is not None
+        goal_id = f"goal_{uuid.uuid4().hex[:12]}"
+        initial_title = raw_intent.strip().splitlines()[0][:64]
+        now = datetime.now(timezone.utc)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO goals (
+                    id, user_id, thread_id, raw_intent, title, status, autonomy, current_step,
+                    attachments_json, created_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, 'working', %s, %s, %s::jsonb, %s, %s)
+                RETURNING *;
+                """,
+                (
+                    goal_id,
+                    user_id,
+                    goal_id,
+                    raw_intent,
+                    initial_title,
+                    autonomy,
+                    "Understanding intent & checking memory...",
+                    json.dumps([a.model_dump() for a in attachments]),
+                    now,
+                    now,
+                ),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return self._row_to_goal(row)
+
+    async def get_goal(self, goal_id: str, user_id: str | None = None) -> GoalResponse | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            if user_id is not None:
+                cur = await conn.execute(
+                    "SELECT * FROM goals WHERE id = %s AND user_id = %s;",
+                    (goal_id, user_id),
+                )
+            else:
+                cur = await conn.execute("SELECT * FROM goals WHERE id = %s;", (goal_id,))
+            row = await cur.fetchone()
+        return self._row_to_goal(row) if row else None
+
+    async def get_goal_owner(self, goal_id: str) -> str | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT user_id FROM goals WHERE id = %s;", (goal_id,))
+            row = await cur.fetchone()
+        return row["user_id"] if row else None
+
+    async def list_goals(self, user_id: str) -> list[GoalResponse]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM goals WHERE user_id = %s ORDER BY updated_at DESC;",
+                (user_id,),
+            )
+            rows = await cur.fetchall()
+        return [self._row_to_goal(r) for r in rows]
+
+    async def list_orphaned_working_goals(self) -> list[tuple[GoalResponse, str]]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM goals WHERE status = 'working' AND user_id IS NOT NULL;"
+            )
+            rows = await cur.fetchall()
+        return [(self._row_to_goal(r), str(r["user_id"])) for r in rows]
+
+    async def update_goal(
+        self,
+        goal_id: str,
+        *,
+        title: str | None = None,
+        status: GoalStatus | None = None,
+        autonomy: AutonomyLevel | None = None,
+        current_step: str | None = None,
+        clear_current_step: bool = False,
+        card: dict[str, Any] | None = None,
+        clear_card: bool = False,
+        mission: dict[str, Any] | None = None,
+        clear_mission: bool = False,
+        artifact: dict[str, Any] | None = None,
+        recalled_memories: list[str] | None = None,
+    ) -> GoalResponse | None:
+        assert self.pool is not None
+        fields: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+
+        if title is not None:
+            fields.append("title = %s")
+            params.append(title)
+        if status is not None:
+            fields.append("status = %s")
+            params.append(status)
+        if autonomy is not None:
+            fields.append("autonomy = %s")
+            params.append(autonomy)
+        if clear_current_step:
+            fields.append("current_step = NULL")
+        elif current_step is not None:
+            fields.append("current_step = %s")
+            params.append(current_step)
+        if clear_card:
+            fields.append("card_json = NULL")
+        elif card is not None:
+            fields.append("card_json = %s::jsonb")
+            params.append(json.dumps(card))
+        if clear_mission:
+            fields.append("mission_json = NULL")
+        elif mission is not None:
+            fields.append("mission_json = %s::jsonb")
+            params.append(json.dumps(mission))
+        if artifact is not None:
+            fields.append("artifact_json = %s::jsonb")
+            params.append(json.dumps(artifact))
+        if recalled_memories is not None:
+            fields.append("recalled_memories_json = %s::jsonb")
+            params.append(json.dumps(recalled_memories))
+
+        params.append(goal_id)
+        sql = f"UPDATE goals SET {', '.join(fields)} WHERE id = %s RETURNING *;"
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, tuple(params))
+            row = await cur.fetchone()
+        return self._row_to_goal(row) if row else None
+
+    async def get_thread_id(self, goal_id: str) -> str:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT thread_id FROM goals WHERE id = %s;", (goal_id,))
+            row = await cur.fetchone()
+        return str(row["thread_id"]) if row else goal_id
+
+    async def set_thread_id(self, goal_id: str, thread_id: str) -> None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE goals SET thread_id = %s, updated_at = NOW() WHERE id = %s;",
+                (thread_id, goal_id),
+            )
+
+    async def delete_goal(self, goal_id: str, user_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM goals WHERE id = %s AND user_id = %s;",
+                (goal_id, user_id),
+            )
+            return cur.rowcount > 0
+
+    # ---------- Activities ----------
+
+    async def add_activity(
+        self,
+        user_id: str,
+        goal_id: str,
+        message: str,
+        step_type: str = "info",
+    ) -> ActivityEvent:
+        assert self.pool is not None
+        act_id = f"act_{uuid.uuid4().hex[:12]}"
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO activity_events (id, user_id, goal_id, message, step_type)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id, goal_id, message, step_type, created_at;
+                """,
+                (act_id, user_id, goal_id, message, step_type),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return ActivityEvent.model_validate(row)
+
+    async def list_activities(self, user_id: str, limit: int = 35) -> list[ActivityEvent]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT id, goal_id, message, step_type, created_at
+                FROM activity_events
+                WHERE user_id = %s
+                ORDER BY created_at DESC
+                LIMIT %s;
+                """,
+                (user_id, limit),
+            )
+            rows = await cur.fetchall()
+        return [ActivityEvent.model_validate(r) for r in rows]
+
+    # ---------- Semantic Vector Memory (pgvector, strictly per-user!) ----------
+
+    async def save_memory(
+        self,
+        user_id: str,
+        content: str,
+        embedding: list[float],
+        category: str = "preference",
+        source_goal_id: str | None = None,
+    ) -> MemoryItem:
+        assert self.pool is not None
+        vec = _format_vector(embedding)
+        async with self.pool.connection() as conn:
+            dup_cur = await conn.execute(
+                """
+                SELECT id, content, category, source_goal_id, created_at,
+                       1 - (embedding <=> %s::vector) AS similarity
+                FROM memories
+                WHERE user_id = %s
+                ORDER BY embedding <=> %s::vector
+                LIMIT 1;
+                """,
+                (vec, user_id, vec),
+            )
+            existing = await dup_cur.fetchone()
+            if existing and float(existing["similarity"]) > 0.90:
+                return MemoryItem(
+                    id=existing["id"],
+                    content=existing["content"],
+                    category=existing["category"],
+                    source_goal_id=existing["source_goal_id"],
+                    created_at=existing["created_at"],
+                )
+
+            mem_id = f"mem_{uuid.uuid4().hex[:12]}"
+            cur = await conn.execute(
+                """
+                INSERT INTO memories (id, user_id, content, category, embedding, source_goal_id)
+                VALUES (%s, %s, %s, %s, %s::vector, %s)
+                RETURNING id, content, category, source_goal_id, created_at;
+                """,
+                (mem_id, user_id, content, category, vec, source_goal_id),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return MemoryItem.model_validate(row)
+
+    async def recall_memories(
+        self,
+        user_id: str,
+        embedding: list[float],
+        limit: int = 5,
+        min_similarity: float = 0.25,
+    ) -> list[MemoryItem]:
+        assert self.pool is not None
+        vec = _format_vector(embedding)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT id, content, category, source_goal_id, created_at,
+                       1 - (embedding <=> %s::vector) AS similarity
+                FROM memories
+                WHERE user_id = %s
+                  AND 1 - (embedding <=> %s::vector) >= %s
+                ORDER BY embedding <=> %s::vector
+                LIMIT %s;
+                """,
+                (vec, user_id, vec, min_similarity, vec, limit),
+            )
+            rows = await cur.fetchall()
+        return [
+            MemoryItem(
+                id=r["id"],
+                content=r["content"],
+                category=r["category"],
+                source_goal_id=r["source_goal_id"],
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    async def list_memories(self, user_id: str, limit: int = 25) -> list[MemoryItem]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT id, content, category, source_goal_id, created_at
+                FROM memories
+                WHERE user_id = %s
+                ORDER BY created_at DESC
+                LIMIT %s;
+                """,
+                (user_id, limit),
+            )
+            rows = await cur.fetchall()
+        return [MemoryItem.model_validate(r) for r in rows]
+
+    async def delete_memory(self, memory_id: str, user_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM memories WHERE id = %s AND user_id = %s;",
+                (memory_id, user_id),
+            )
+            return cur.rowcount > 0
+
+    # ---------- Token Metering & Bank of Georgia (BOG) Orders ----------
+
+    async def get_token_wallet(self, user_id: str) -> TokenWallet:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            u_cur = await conn.execute(
+                "SELECT plan_tier, tokens_limit, tokens_used FROM users WHERE id = %s;",
+                (user_id,),
+            )
+            urow = await u_cur.fetchone()
+            plan_tier = str(urow["plan_tier"]) if urow else "free"
+            tokens_limit = int(urow["tokens_limit"]) if urow else 50_000
+            tokens_used = int(urow["tokens_used"]) if urow else 0
+
+            l_cur = await conn.execute(
+                """
+                SELECT id, goal_id, operation, prompt_tokens, completion_tokens, total_tokens, created_at
+                FROM token_ledger
+                WHERE user_id = %s
+                ORDER BY created_at DESC
+                LIMIT 20;
+                """,
+                (user_id,),
+            )
+            lrows = await l_cur.fetchall()
+
+            o_cur = await conn.execute(
+                """
+                SELECT id, plan_id, tokens_amount, amount_gel, currency, provider, bog_order_id,
+                       status, created_at, paid_at
+                FROM payment_orders
+                WHERE user_id = %s
+                ORDER BY created_at DESC
+                LIMIT 15;
+                """,
+                (user_id,),
+            )
+            orows = await o_cur.fetchall()
+
+        remaining = max(0, tokens_limit - tokens_used)
+        pct_used = round(min(100.0, (tokens_used / max(1, tokens_limit)) * 100.0), 1)
+        return TokenWallet(
+            plan_tier=plan_tier,
+            tokens_limit=tokens_limit,
+            tokens_used=tokens_used,
+            tokens_remaining=remaining,
+            pct_used=pct_used,
+            bog_mode="live" if self.settings.bog_live_enabled else "sandbox",
+            recent_usage=[TokenUsageEntry.model_validate(r) for r in lrows],
+            orders=[
+                PaymentOrderSummary(
+                    id=r["id"],
+                    plan_id=r["plan_id"],
+                    tokens_amount=int(r["tokens_amount"]),
+                    amount_gel=float(r["amount_gel"]),
+                    currency=r["currency"],
+                    provider=r["provider"],
+                    bog_order_id=r["bog_order_id"],
+                    status=r["status"],
+                    created_at=r["created_at"],
+                    paid_at=r["paid_at"],
+                )
+                for r in orows
+            ],
+        )
+
+    async def record_token_usage(
+        self,
+        user_id: str,
+        goal_id: str | None,
+        operation: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+    ) -> TokenWallet:
+        assert self.pool is not None
+        total = max(0, int(prompt_tokens) + int(completion_tokens))
+        if total > 0:
+            entry_id = f"tok_{uuid.uuid4().hex[:12]}"
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO token_ledger (
+                        id, user_id, goal_id, operation, prompt_tokens, completion_tokens, total_tokens
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s);
+                    """,
+                    (entry_id, user_id, goal_id, operation, prompt_tokens, completion_tokens, total),
+                )
+                await conn.execute(
+                    "UPDATE users SET tokens_used = tokens_used + %s WHERE id = %s;",
+                    (total, user_id),
+                )
+        return await self.get_token_wallet(user_id)
+
+    async def create_payment_order(
+        self,
+        *,
+        order_id: str,
+        user_id: str,
+        plan_id: str,
+        tokens_amount: int,
+        amount_gel: float,
+        provider: str,
+        bog_order_id: str | None = None,
+        redirect_url: str | None = None,
+        goal_id: str | None = None,
+        pending_intent: str | None = None,
+    ) -> PaymentOrderSummary:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO payment_orders (
+                    id, user_id, plan_id, tokens_amount, amount_gel, currency,
+                    provider, bog_order_id, redirect_url, goal_id, pending_intent, status
+                )
+                VALUES (%s, %s, %s, %s, %s, 'GEL', %s, %s, %s, %s, %s, 'pending')
+                RETURNING id, plan_id, tokens_amount, amount_gel, currency, provider,
+                          bog_order_id, status, created_at, paid_at;
+                """,
+                (
+                    order_id,
+                    user_id,
+                    plan_id,
+                    tokens_amount,
+                    amount_gel,
+                    provider,
+                    bog_order_id,
+                    redirect_url,
+                    goal_id,
+                    pending_intent,
+                ),
+            )
+            r = await cur.fetchone()
+        assert r is not None
+        return PaymentOrderSummary(
+            id=r["id"],
+            plan_id=r["plan_id"],
+            tokens_amount=int(r["tokens_amount"]),
+            amount_gel=float(r["amount_gel"]),
+            currency=r["currency"],
+            provider=r["provider"],
+            bog_order_id=r["bog_order_id"],
+            status=r["status"],
+            created_at=r["created_at"],
+            paid_at=r["paid_at"],
+        )
+
+    async def get_payment_order_record(
+        self,
+        order_id: str,
+        user_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            if user_id is not None:
+                cur = await conn.execute(
+                    "SELECT * FROM payment_orders WHERE id = %s AND user_id = %s;",
+                    (order_id, user_id),
+                )
+            else:
+                cur = await conn.execute("SELECT * FROM payment_orders WHERE id = %s;", (order_id,))
+            return await cur.fetchone()
+
+    async def get_payment_order_by_bog_id(self, bog_order_id: str) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM payment_orders WHERE bog_order_id = %s;",
+                (bog_order_id,),
+            )
+            return await cur.fetchone()
+
+    async def fulfill_payment_order(self, order_id: str) -> tuple[dict[str, Any] | None, bool]:
+        """
+        Idempotent fulfillment: credits tokens to user AT MOST ONCE even if BOG retries callbacks.
+        Returns (order_row, newly_fulfilled).
+        """
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE payment_orders
+                SET status = 'paid', paid_at = NOW()
+                WHERE id = %s AND status = 'pending'
+                RETURNING *;
+                """,
+                (order_id,),
+            )
+            row = await cur.fetchone()
+            if row:
+                await conn.execute(
+                    """
+                    UPDATE users
+                    SET tokens_limit = tokens_limit + %s,
+                        plan_tier = %s
+                    WHERE id = %s;
+                    """,
+                    (int(row["tokens_amount"]), str(row["plan_id"]), str(row["user_id"])),
+                )
+                return row, True
+
+            cur2 = await conn.execute("SELECT * FROM payment_orders WHERE id = %s;", (order_id,))
+            return await cur2.fetchone(), False
+
+    async def fail_payment_order(self, order_id: str) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE payment_orders
+                SET status = 'failed'
+                WHERE id = %s AND status = 'pending'
+                RETURNING *;
+                """,
+                (order_id,),
+            )
+            row = await cur.fetchone()
+            if row:
+                return row
+            cur2 = await conn.execute("SELECT * FROM payment_orders WHERE id = %s;", (order_id,))
+            return await cur2.fetchone()
+
+
+db = Database()

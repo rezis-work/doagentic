@@ -1,0 +1,380 @@
+from datetime import datetime
+from typing import Annotated, Literal, Union
+from pydantic import BaseModel, Field
+
+AutonomyLevel = Literal["watch", "prep", "handle"]
+GoalStatus = Literal["working", "needs_call", "mission", "handled", "deferred"]
+
+
+# ---------- Executable Smart Action Buttons ----------
+
+
+class ActionButton(BaseModel):
+    id: str = Field(description="Short stable id like act_1")
+    label: str = Field(description="Crisp CTA label e.g. 'Buy on Amazon', 'Open in Google Maps', 'Open in Mail'")
+    kind: Literal["link", "shop", "maps", "flights", "mail", "calendar", "copy"] = "link"
+    url: str | None = Field(default=None, description="Direct clickable https:// URL")
+    mailto_to: str | None = None
+    mailto_subject: str | None = None
+    mailto_body: str | None = None
+    calendar_title: str | None = None
+    calendar_start_iso: str | None = Field(
+        default=None, description="ISO-8601 datetime e.g. 2026-12-20T10:00:00"
+    )
+    calendar_duration_mins: int | None = 60
+    calendar_location: str | None = None
+    calendar_description: str | None = None
+
+
+class ArtifactSection(BaseModel):
+    heading: str = Field(description="Section title e.g. 'Day 1 · Alfama & Baixa' or 'Why It Fits'")
+    items: list[str] = Field(default_factory=list, description="2-6 crisp bullet items")
+
+
+class FollowUpSuggestion(BaseModel):
+    label: str = Field(description="Short 2-5 word chip label e.g. 'Draft birthday note'")
+    intent: str = Field(description="Full contextual intent dropped if user clicks this chip")
+    autonomy: AutonomyLevel = "prep"
+
+
+# ---------- Morphing Decision Card Schemas (Pydantic <-> OpenAPI <-> React) ----------
+
+
+class ChoiceOption(BaseModel):
+    id: str = Field(description="Short stable id such as opt_1, opt_2, opt_3")
+    title: str = Field(description="Concise option title")
+    subtitle: str = Field(description="1-line summary of why this fits")
+    price_or_metric: str | None = Field(
+        default=None, description="Price, duration, distance, or key metric e.g. '$45' or '25 min'"
+    )
+    pros: list[str] = Field(default_factory=list, description="2-3 concise strengths")
+    tradeoff: str | None = Field(default=None, description="Honest 1-line caveat or tradeoff")
+    url: str | None = Field(default=None, description="Real verified source URL if found via research")
+    shop_query: str | None = Field(
+        default=None,
+        description="Search query for shopping/maps/booking deep link if no direct URL exists",
+    )
+    recommended: bool = Field(default=False, description="True for the single best pick")
+
+
+class ChoiceCardPayload(BaseModel):
+    card_type: Literal["choice"] = "choice"
+    headline: str = Field(description="Crisp decision question or summary (max 10 words)")
+    agent_note: str = Field(description="1-2 sentences explaining what the agent researched/prepared")
+    options: list[ChoiceOption] = Field(min_length=1)
+    steering_chips: list[str] = Field(
+        default_factory=lambda: ["Cheaper", "More unique", "Go deeper"],
+        description="2-4 short 1-tap steering pills",
+    )
+
+
+class DraftCardPayload(BaseModel):
+    card_type: Literal["draft"] = "draft"
+    headline: str = Field(description="Crisp title e.g. 'Draft ready for Friday decline'")
+    agent_note: str = Field(description="1-2 sentences explaining the framing chosen")
+    draft_kind: Literal["email", "message", "note", "outline", "post"] = "message"
+    subject: str | None = None
+    recipient: str | None = None
+    body: str = Field(description="Ready-to-use drafted text")
+    tone_chips: list[str] = Field(
+        default_factory=lambda: ["Shorter", "Warmer", "More direct"],
+        description="2-4 1-tap tone rewrite pills",
+    )
+    steering_chips: list[str] = Field(
+        default_factory=lambda: ["Add specifics", "Different angle"],
+        description="1-3 contextual steering pills",
+    )
+
+
+class PlanStep(BaseModel):
+    id: str = Field(description="step_1, step_2, ...")
+    title: str = Field(description="Concise action step")
+    detail: str = Field(description="Concrete 1-line execution detail")
+    owner: Literal["agent", "user"] = Field(
+        description="Whether the agent can prep/handle this or the user must do it"
+    )
+    enabled: bool = True
+    eta: str | None = Field(default=None, description="e.g. '2 min', 'Today', 'Next week'")
+
+
+class PlanCardPayload(BaseModel):
+    card_type: Literal["plan"] = "plan"
+    headline: str = Field(description="Crisp headline for the proposed plan")
+    agent_note: str = Field(description="1-2 sentences explaining how the agent broke this down")
+    steps: list[PlanStep] = Field(min_length=1)
+    steering_chips: list[str] = Field(
+        default_factory=lambda: ["Simpler", "More detailed", "Do research first"],
+        description="2-4 short steering pills",
+    )
+
+
+class ConfirmCardPayload(BaseModel):
+    card_type: Literal["confirm"] = "confirm"
+    headline: str = Field(description="Crisp yes/no call")
+    agent_note: str = Field(description="1-2 sentences explaining why the agent recommends this")
+    proposed_action: str = Field(description="Clear statement of what will be finalized")
+    details: list[str] = Field(default_factory=list, description="2-4 key bullet facts")
+    confirm_label: str = Field(default="Approve & Handle")
+    steering_chips: list[str] = Field(
+        default_factory=lambda: ["Give me options", "Go deeper"],
+        description="1-3 short steering pills",
+    )
+
+
+class BillingPackOption(BaseModel):
+    id: str
+    name: str
+    plan_tier: str
+    tokens: int
+    amount_gel: float
+    currency: str = "GEL"
+    tagline: str
+    highlights: list[str] = Field(default_factory=list)
+    recommended: bool = False
+
+
+class BillingCardPayload(BaseModel):
+    card_type: Literal["billing"] = "billing"
+    headline: str
+    agent_note: str
+    reason: Literal["depleted", "proactive", "requested"] = "requested"
+    pending_intent: str | None = None
+    tokens_used: int
+    tokens_limit: int
+    tokens_remaining: int
+    bog_mode: Literal["live", "sandbox"] = "sandbox"
+    packs: list[BillingPackOption]
+
+
+DecisionCardPayload = Annotated[
+    Union[
+        ChoiceCardPayload,
+        DraftCardPayload,
+        PlanCardPayload,
+        ConfirmCardPayload,
+        BillingCardPayload,
+    ],
+    Field(discriminator="card_type"),
+]
+
+
+# ---------- Living Mission (Multi-Step Plan Execution) ----------
+
+
+class MissionStep(BaseModel):
+    id: str
+    title: str
+    detail: str
+    owner: Literal["agent", "user"]
+    status: Literal["pending", "running", "needs_call", "done", "skipped"] = "pending"
+    eta: str | None = None
+    outcome_summary: str | None = None
+    highlights: list[str] = Field(default_factory=list)
+    actions: list[ActionButton] = Field(default_factory=list)
+
+
+class MissionState(BaseModel):
+    mission_title: str
+    overview: str
+    steps: list[MissionStep]
+    active_step_id: str | None = None
+
+
+# ---------- Rich Outcome Dossier ----------
+
+
+class FinalArtifactLink(BaseModel):
+    label: str
+    url: str
+
+
+class FinalArtifact(BaseModel):
+    outcome_title: str
+    summary: str
+    sections: list[ArtifactSection] = Field(default_factory=list)
+    highlights: list[str] = Field(default_factory=list)
+    copyable_text: str | None = None
+    actions: list[ActionButton] = Field(default_factory=list)
+    links: list[FinalArtifactLink] = Field(default_factory=list)
+    follow_ups: list[FollowUpSuggestion] = Field(default_factory=list)
+
+
+class AttachmentMeta(BaseModel):
+    key: str
+    filename: str
+    content_type: str
+    size: int
+
+
+# ---------- API Request / Response Models ----------
+
+
+class CreateGoalRequest(BaseModel):
+    raw_intent: str = Field(min_length=1, max_length=4000)
+    autonomy: AutonomyLevel = "prep"
+    attachments: list[AttachmentMeta] = Field(default_factory=list)
+
+
+class UserDecisionRequest(BaseModel):
+    action: Literal["approve", "select_option", "steer", "defer", "drop"]
+    selected_option_id: str | None = None
+    edited_body: str | None = None
+    enabled_step_ids: list[str] | None = None
+    steer_chip: str | None = None
+    nudge: str | None = None
+
+
+class UpdateAutonomyRequest(BaseModel):
+    autonomy: AutonomyLevel
+
+
+class ActivityEvent(BaseModel):
+    id: str
+    goal_id: str
+    message: str
+    step_type: Literal["info", "search", "memory", "card", "done", "error"] = "info"
+    created_at: datetime
+
+
+class GoalResponse(BaseModel):
+    id: str
+    raw_intent: str
+    title: str
+    status: GoalStatus
+    autonomy: AutonomyLevel
+    current_step: str | None = None
+    card: DecisionCardPayload | None = None
+    mission: MissionState | None = None
+    artifact: FinalArtifact | None = None
+    attachments: list[AttachmentMeta] = Field(default_factory=list)
+    recalled_memories: list[str] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class MemoryItem(BaseModel):
+    id: str
+    content: str
+    category: str
+    source_goal_id: str | None = None
+    created_at: datetime
+
+
+class TokenUsageEntry(BaseModel):
+    id: str
+    goal_id: str | None = None
+    operation: str
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    created_at: datetime
+
+
+class PaymentOrderSummary(BaseModel):
+    id: str
+    plan_id: str
+    tokens_amount: int
+    amount_gel: float
+    currency: str = "GEL"
+    provider: str
+    bog_order_id: str | None = None
+    status: Literal["pending", "paid", "failed"]
+    created_at: datetime
+    paid_at: datetime | None = None
+
+
+class TokenWallet(BaseModel):
+    plan_tier: str
+    tokens_limit: int
+    tokens_used: int
+    tokens_remaining: int
+    pct_used: float
+    bog_mode: Literal["live", "sandbox"]
+    recent_usage: list[TokenUsageEntry] = Field(default_factory=list)
+    orders: list[PaymentOrderSummary] = Field(default_factory=list)
+
+
+class AgenticCheckoutRequest(BaseModel):
+    plan_id: Literal["spark", "pro", "studio"]
+    goal_id: str | None = None
+    pending_intent: str | None = None
+
+
+class AgenticCheckoutResponse(BaseModel):
+    order: PaymentOrderSummary
+    mode: Literal["bog_live", "bog_sandbox"]
+    redirect_url: str | None = None
+    agent_note: str
+
+
+class BogSandboxCompleteRequest(BaseModel):
+    outcome: Literal["paid", "failed"] = "paid"
+
+
+class BogSandboxCompleteResponse(BaseModel):
+    order: PaymentOrderSummary
+    wallet: TokenWallet
+    resumed_goal: GoalResponse | None = None
+    agent_reply: str
+
+
+class StageSnapshotResponse(BaseModel):
+    goals: list[GoalResponse]
+    activities: list[ActivityEvent]
+    memories: list[MemoryItem]
+    wallet: TokenWallet
+    storage_mode: Literal["tigris", "local"]
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    storage_mode: Literal["tigris", "local"]
+    redis_enabled: bool = False
+    model: str
+    crypto_suite: str = "PQ-v1 · ML-DSA-65 (FIPS 204) + scrypt-512 + SHA3-512"
+
+
+# ---------- Agent-Native Handshake Auth Models ----------
+
+
+class UserProfile(BaseModel):
+    id: str
+    display_name: str
+    agent_name: str
+    crypto_suite: str = "PQ-v1 · ML-DSA-65 (FIPS 204) + scrypt-512 + SHA3-512"
+    created_at: datetime
+
+
+class HandshakeRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=300)
+
+
+class HandshakeResponse(BaseModel):
+    status: Literal["authenticated", "unknown_code"]
+    agent_reply: str
+    token: str | None = None
+    user: UserProfile | None = None
+    extracted_code: str | None = None
+    suggested_code: str | None = None
+
+
+class AwakenAgentRequest(BaseModel):
+    display_name: str = Field(default="Director", max_length=60)
+    agent_name: str = Field(default="Atlas", max_length=40)
+    custom_code: str | None = Field(default=None, max_length=120)
+
+
+class AwakenAgentResponse(BaseModel):
+    token: str
+    user: UserProfile
+    agent_code: str
+    agent_reply: str
+
+
+class RotateCodeRequest(BaseModel):
+    custom_code: str | None = Field(default=None, max_length=120)
+
+
+class RotateCodeResponse(BaseModel):
+    agent_code: str
+    agent_reply: str

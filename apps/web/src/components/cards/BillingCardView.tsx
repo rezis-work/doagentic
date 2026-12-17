@@ -1,0 +1,298 @@
+import { useState } from 'react'
+import {
+  Check,
+  CreditCard,
+  Flame,
+  Landmark,
+  Loader2,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  Trash2,
+} from 'lucide-react'
+import { motion, AnimatePresence } from 'motion/react'
+import {
+  api,
+  type AgenticCheckoutResponse,
+  type BillingCard,
+  type Goal,
+  type TokenWallet,
+  type UserDecision,
+} from '../../api/client'
+
+interface Props {
+  goal: Goal
+  card: BillingCard
+  busy: boolean
+  onDecide: (decision: UserDecision) => void
+  onPaymentCompleted?: (wallet: TokenWallet, reply: string) => void
+}
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n % 1_000 === 0 ? 0 : 1)}k`
+  return String(n)
+}
+
+export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted }: Props) {
+  const [loadingPlan, setLoadingPlan] = useState<string | null>(null)
+  const [sandboxOrder, setSandboxOrder] = useState<AgenticCheckoutResponse | null>(null)
+  const [settling, setSettling] = useState(false)
+  const [errMsg, setErrMsg] = useState<string | null>(null)
+
+  const pct = Math.min(100, Math.round((card.tokens_used / Math.max(1, card.tokens_limit)) * 100))
+
+  const startCheckout = async (planId: 'spark' | 'pro' | 'studio') => {
+    setLoadingPlan(planId)
+    setErrMsg(null)
+    try {
+      const res = await api.startBogCheckout(planId, goal.id, card.pending_intent)
+      if (res.mode === 'bog_live' && res.redirect_url) {
+        window.location.href = res.redirect_url
+        return
+      }
+      setSandboxOrder(res)
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Checkout failed')
+    } finally {
+      setLoadingPlan(null)
+    }
+  }
+
+  const settleSandbox = async (outcome: 'paid' | 'failed') => {
+    if (!sandboxOrder) return
+    setSettling(true)
+    setErrMsg(null)
+    try {
+      const res = await api.completeBogSandbox(sandboxOrder.order.id, outcome)
+      setSandboxOrder(null)
+      onPaymentCompleted?.(res.wallet, res.agent_reply)
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Could not settle sandbox order')
+    } finally {
+      setSettling(false)
+    }
+  }
+
+  return (
+    <motion.article
+      layout
+      initial={{ opacity: 0, y: 18, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -12, scale: 0.97 }}
+      transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+      className="relative overflow-hidden rounded-2xl border border-[#F96302]/35 bg-[#13151B] shadow-[0_24px_60px_-30px_rgba(0,0,0,0.9)]"
+    >
+      {/* Bank of Georgia warm orange-amber accent */}
+      <div className="h-[2px] w-full bg-gradient-to-r from-[#F96302] via-amber-300/80 to-transparent" />
+
+      <div className="p-5 sm:p-6">
+        {/* Meta Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F96302]/35 bg-[#F96302]/15 px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wider text-orange-200">
+              <Landmark className="h-3 w-3" />
+              Bank of Georgia · BOG Pay
+            </span>
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] uppercase text-zinc-400">
+              {card.bog_mode === 'live' ? 'Live BOG' : 'BOG Sandbox'}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onDecide({ action: 'drop' })}
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-300"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Dismiss</span>
+          </button>
+        </div>
+
+        {/* Headline & Agent Note */}
+        <h2
+          className="mt-3 text-2xl sm:text-[26px] leading-tight text-[#F4F2EC]"
+          style={{ fontFamily: 'var(--font-serif)' }}
+        >
+          {card.headline}
+        </h2>
+        <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">{card.agent_note}</p>
+
+        {/* Fuel Gauge Bar */}
+        <div className="mt-4 rounded-xl border border-white/[0.07] bg-[#0C0E13] p-3.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="inline-flex items-center gap-1.5 text-zinc-300">
+              <Flame className="h-3.5 w-3.5 text-amber-300" />
+              <span>
+                <strong>{card.tokens_remaining.toLocaleString()}</strong> tokens remaining
+              </span>
+            </span>
+            <span className="font-mono text-[11px] text-zinc-500">
+              {card.tokens_used.toLocaleString()} / {card.tokens_limit.toLocaleString()} used ({pct}%)
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+            <div
+              style={{ width: `${pct}%` }}
+              className={`h-full rounded-full transition-all ${
+                pct >= 95 ? 'bg-rose-400' : pct >= 75 ? 'bg-amber-300' : 'bg-emerald-400'
+              }`}
+            />
+          </div>
+          {card.pending_intent && (
+            <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-amber-200/90">
+              <Sparkles className="h-3 w-3 shrink-0" />
+              <span className="truncate">
+                Will auto-run right after BOG clears: “{card.pending_intent}”
+              </span>
+            </p>
+          )}
+        </div>
+
+        {errMsg && <p className="mt-3 text-xs text-rose-300">{errMsg}</p>}
+
+        {/* Interactive BOG Sandbox Checkout Panel OR Pack Selector */}
+        <AnimatePresence mode="wait">
+          {sandboxOrder ? (
+            <motion.div
+              key="sandbox"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              className="mt-5 rounded-xl border border-[#F96302]/40 bg-[#191310] p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#F96302] text-white">
+                    <Landmark className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-[#F4F2EC]">
+                      Bank of Georgia · Interactive Sandbox
+                    </p>
+                    <p className="font-mono text-[10px] text-orange-200/75">
+                      Order {sandboxOrder.order.id} · +{sandboxOrder.order.tokens_amount.toLocaleString()} tokens
+                    </p>
+                  </div>
+                </div>
+                <span className="font-mono text-lg font-semibold text-orange-200">
+                  {sandboxOrder.order.amount_gel.toFixed(2)} GEL
+                </span>
+              </div>
+
+              <p className="mt-3 text-xs leading-relaxed text-zinc-300">
+                {sandboxOrder.agent_note}
+              </p>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={settling}
+                  onClick={() => void settleSandbox('paid')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#F96302] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#ff741a] disabled:opacity-50"
+                >
+                  {settling ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CreditCard className="h-3.5 w-3.5" />
+                  )}
+                  <span>Confirm BOG Payment ({sandboxOrder.order.amount_gel.toFixed(0)} GEL)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={settling}
+                  onClick={() => void settleSandbox('failed')}
+                  className="rounded-xl border border-white/12 bg-white/[0.04] px-3.5 py-2.5 text-xs text-zinc-300 transition hover:bg-white/[0.08]"
+                >
+                  Cancel / Simulate Fail
+                </button>
+              </div>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="packs"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="mt-5 grid gap-3 sm:grid-cols-3"
+            >
+              {card.packs.map((pack) => {
+                const isLoading = loadingPlan === pack.id
+                return (
+                  <div
+                    key={pack.id}
+                    className={`flex flex-col justify-between rounded-xl border p-4 transition-all ${
+                      pack.recommended
+                        ? 'border-[#F96302]/45 bg-[#F96302]/[0.06]'
+                        : 'border-white/[0.08] bg-[#0E1015] hover:border-white/20'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-[#F4F2EC]">{pack.name}</h3>
+                        {pack.recommended && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#F96302]/20 px-2 py-0.5 text-[10px] font-semibold uppercase text-orange-200">
+                            <Star className="h-2.5 w-2.5 fill-orange-300 text-orange-300" />
+                            Best
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-2 flex items-baseline gap-1.5">
+                        <span className="font-mono text-xl font-semibold text-[#F4F2EC]">
+                          {pack.amount_gel.toFixed(0)} ₾
+                        </span>
+                        <span className="font-mono text-xs text-emerald-300">
+                          +{formatTokens(pack.tokens)} tokens
+                        </span>
+                      </div>
+
+                      <p className="mt-2 text-xs leading-relaxed text-zinc-400">{pack.tagline}</p>
+
+                      <ul className="mt-3 space-y-1.5">
+                        {(pack.highlights || []).map((h, i) => (
+                          <li key={i} className="flex items-start gap-1.5 text-[11px] text-zinc-300">
+                            <Check className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" />
+                            <span>{h}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(loadingPlan) || busy}
+                      onClick={() => void startCheckout(pack.id as 'spark' | 'pro' | 'studio')}
+                      className={`mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:opacity-40 ${
+                        pack.recommended
+                          ? 'bg-[#F96302] text-white hover:bg-[#ff741a]'
+                          : 'bg-white/[0.09] text-[#F4F2EC] hover:bg-white/[0.16]'
+                      }`}
+                    >
+                      {isLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Landmark className="h-3.5 w-3.5" />
+                      )}
+                      <span>{isLoading ? 'Opening BOG...' : `Pay ${pack.amount_gel.toFixed(0)} GEL · BOG`}</span>
+                    </button>
+                  </div>
+                )
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-[11px] text-zinc-500">
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            Idempotent webhook fulfillment · Card & Apple Pay via BOG
+          </span>
+          <span className="font-mono">50k free on every account</span>
+        </div>
+      </div>
+    </motion.article>
+  )
+}

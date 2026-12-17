@@ -1,0 +1,224 @@
+import type { components } from './schema'
+
+export type Goal = components['schemas']['GoalResponse']
+export type ActivityEvent = components['schemas']['ActivityEvent']
+export type MemoryItem = components['schemas']['MemoryItem']
+export type AttachmentMeta = components['schemas']['AttachmentMeta']
+export type StageSnapshot = components['schemas']['StageSnapshotResponse']
+export type ChoiceCard = components['schemas']['ChoiceCardPayload']
+export type DraftCard = components['schemas']['DraftCardPayload']
+export type PlanCard = components['schemas']['PlanCardPayload']
+export type ConfirmCard = components['schemas']['ConfirmCardPayload']
+export type BillingCard = components['schemas']['BillingCardPayload']
+export type UserDecision = components['schemas']['UserDecisionRequest']
+export type ActionButton = components['schemas']['ActionButton']
+export type MissionState = components['schemas']['MissionState']
+export type MissionStep = components['schemas']['MissionStep']
+export type FollowUpSuggestion = components['schemas']['FollowUpSuggestion']
+export type FinalArtifact = components['schemas']['FinalArtifact']
+export type TokenWallet = components['schemas']['TokenWallet']
+export type TokenUsageEntry = components['schemas']['TokenUsageEntry']
+export type PaymentOrderSummary = components['schemas']['PaymentOrderSummary']
+export type AgenticCheckoutResponse = components['schemas']['AgenticCheckoutResponse']
+export type BogSandboxCompleteResponse = components['schemas']['BogSandboxCompleteResponse']
+export type UserProfile = components['schemas']['UserProfile']
+export type HandshakeResponse = components['schemas']['HandshakeResponse']
+export type AwakenAgentResponse = components['schemas']['AwakenAgentResponse']
+export type RotateCodeResponse = components['schemas']['RotateCodeResponse']
+export type AutonomyLevel = Goal['autonomy']
+
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+const TOKEN_STORAGE_KEY = 'do_agentic_session_token'
+
+export function getSessionToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setSessionToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token)
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export class UnauthorizedError extends Error {
+  constructor(message = 'Unauthorized') {
+    super(message)
+    this.name = 'UnauthorizedError'
+  }
+}
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = { ...extra }
+  const token = getSessionToken()
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
+  return headers
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: authHeaders(
+      init?.body instanceof FormData
+        ? {}
+        : { 'Content-Type': 'application/json', ...(init?.headers as Record<string, string>) },
+    ),
+  })
+  if (res.status === 401) {
+    throw new UnauthorizedError()
+  }
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`
+    try {
+      const json = (await res.json()) as { detail?: string }
+      if (json.detail) detail = json.detail
+    } catch {
+      const text = await res.text()
+      if (text) detail = text
+    }
+    throw new Error(detail)
+  }
+  return res.json() as Promise<T>
+}
+
+export const api = {
+  // Agent-Native Handshake Auth
+  handshake: (message: string) =>
+    request<HandshakeResponse>('/api/auth/handshake', {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    }),
+
+  awaken: (display_name: string, agent_name: string, custom_code?: string) =>
+    request<AwakenAgentResponse>('/api/auth/awaken', {
+      method: 'POST',
+      body: JSON.stringify({
+        display_name,
+        agent_name,
+        custom_code: custom_code || null,
+      }),
+    }),
+
+  me: () => request<UserProfile>('/api/auth/me'),
+
+  rotateCode: (custom_code?: string) =>
+    request<RotateCodeResponse>('/api/auth/rotate', {
+      method: 'POST',
+      body: JSON.stringify({ custom_code: custom_code || null }),
+    }),
+
+  lock: () =>
+    request<{ locked: boolean }>('/api/auth/lock', {
+      method: 'POST',
+    }),
+
+  // Agentic Billing & Bank of Georgia (BOG)
+  getWallet: () => request<TokenWallet>('/api/billing/wallet'),
+
+  proposeBilling: () =>
+    request<Goal>('/api/billing/propose', {
+      method: 'POST',
+    }),
+
+  startBogCheckout: (
+    plan_id: 'spark' | 'pro' | 'studio',
+    goal_id?: string | null,
+    pending_intent?: string | null,
+  ) =>
+    request<AgenticCheckoutResponse>('/api/billing/checkout', {
+      method: 'POST',
+      body: JSON.stringify({
+        plan_id,
+        goal_id: goal_id || null,
+        pending_intent: pending_intent || null,
+      }),
+    }),
+
+  verifyBogOrder: (orderId: string) =>
+    request<BogSandboxCompleteResponse>(`/api/billing/orders/${orderId}/verify`, {
+      method: 'POST',
+    }),
+
+  completeBogSandbox: (orderId: string, outcome: 'paid' | 'failed') =>
+    request<BogSandboxCompleteResponse>(`/api/billing/orders/${orderId}/sandbox-complete`, {
+      method: 'POST',
+      body: JSON.stringify({ outcome }),
+    }),
+
+  // Living Stage
+  getStage: () => request<StageSnapshot>('/api/stage'),
+
+  createGoal: (raw_intent: string, autonomy: AutonomyLevel, attachments: AttachmentMeta[]) =>
+    request<Goal>('/api/goals', {
+      method: 'POST',
+      body: JSON.stringify({ raw_intent, autonomy, attachments }),
+    }),
+
+  decideGoal: (goalId: string, decision: UserDecision) =>
+    request<Goal>(`/api/goals/${goalId}/decide`, {
+      method: 'POST',
+      body: JSON.stringify(decision),
+    }),
+
+  toggleMissionStep: (goalId: string, stepId: string) =>
+    request<Goal>(`/api/goals/${goalId}/mission/steps/${stepId}/toggle`, {
+      method: 'POST',
+    }),
+
+  runMissionStep: (goalId: string, stepId: string) =>
+    request<Goal>(`/api/goals/${goalId}/mission/steps/${stepId}/run`, {
+      method: 'POST',
+    }),
+
+  completeMission: (goalId: string) =>
+    request<Goal>(`/api/goals/${goalId}/mission/complete`, {
+      method: 'POST',
+    }),
+
+  updateAutonomy: (goalId: string, autonomy: AutonomyLevel) =>
+    request<Goal>(`/api/goals/${goalId}/autonomy`, {
+      method: 'PATCH',
+      body: JSON.stringify({ autonomy }),
+    }),
+
+  reopenGoal: (goalId: string) =>
+    request<Goal>(`/api/goals/${goalId}/reopen`, {
+      method: 'POST',
+    }),
+
+  deleteGoal: (goalId: string) =>
+    request<{ deleted: boolean }>(`/api/goals/${goalId}`, {
+      method: 'DELETE',
+    }),
+
+  deleteMemory: (memoryId: string) =>
+    request<{ deleted: boolean }>(`/api/memories/${memoryId}`, {
+      method: 'DELETE',
+    }),
+
+  uploadAttachment: async (file: File): Promise<AttachmentMeta> => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<AttachmentMeta>('/api/attachments', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  eventsUrl: () => {
+    const base = `${API_BASE}/api/events`
+    const token = getSessionToken()
+    return token ? `${base}?token=${encodeURIComponent(token)}` : base
+  },
+}

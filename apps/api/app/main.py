@@ -1,0 +1,1096 @@
+import asyncio
+import logging
+import time
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.types import Command
+from sse_starlette.sse import EventSourceResponse
+
+from app.agent.graph import build_agent_graph, synthesize_mission_dossier
+from app.auth.security import (
+    PQ_SUITE_LABEL,
+    code_lookup_digest,
+    generate_agent_code,
+    generate_ml_dsa_keypair,
+    handshake_limiter,
+    hash_agent_code,
+    hash_session_token,
+    is_pq_hash,
+    legacy_code_lookup_digest,
+    mint_session_token,
+    normalize_agent_code,
+    sign_session_pq,
+    verify_agent_code,
+    verify_session_pq,
+)
+from app.billing.bog import bog_client
+from app.billing.plans import TOKEN_PACKS, is_billing_intent, pack_to_dict
+from app.config import get_settings
+from app.db.postgres import db
+from app.events.bus import event_bus
+from app.schemas.models import (
+    ActionButton,
+    AgenticCheckoutRequest,
+    AgenticCheckoutResponse,
+    ArtifactSection,
+    AttachmentMeta,
+    AwakenAgentRequest,
+    AwakenAgentResponse,
+    BillingCardPayload,
+    BillingPackOption,
+    BogSandboxCompleteRequest,
+    BogSandboxCompleteResponse,
+    CreateGoalRequest,
+    FinalArtifact,
+    FollowUpSuggestion,
+    GoalResponse,
+    HandshakeRequest,
+    HandshakeResponse,
+    HealthResponse,
+    PaymentOrderSummary,
+    RotateCodeRequest,
+    RotateCodeResponse,
+    StageSnapshotResponse,
+    TokenWallet,
+    UpdateAutonomyRequest,
+    UserDecisionRequest,
+    UserProfile,
+)
+from app.storage.tigris import StorageService
+
+logger = logging.getLogger("do-agentic")
+logging.basicConfig(level=logging.INFO)
+
+storage = StorageService()
+agent_graph: Any = None
+pq_public_key: bytes = b""
+pq_secret_key: bytes = b""
+_running_tasks: set[asyncio.Task[Any]] = set()
+
+
+async def _issue_pq_session(user_id: str) -> str:
+    raw_token, token_hash = mint_session_token()
+    expires_at = datetime.now(timezone.utc) + timedelta(days=30)
+    expires_epoch = int(expires_at.timestamp())
+    sig = sign_session_pq(pq_secret_key, user_id, token_hash, expires_epoch)
+    await db.create_session(
+        user_id,
+        token_hash,
+        expires_at=expires_at,
+        expires_epoch=expires_epoch,
+        pq_signature=sig,
+    )
+    return raw_token
+
+
+def _track_task(task: asyncio.Task[Any]) -> None:
+    _running_tasks.add(task)
+    task.add_done_callback(_running_tasks.discard)
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _extract_raw_token(request: Request) -> str:
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return request.query_params.get("token", "").strip()
+
+
+async def get_current_user(request: Request) -> UserProfile:
+    raw = _extract_raw_token(request)
+    if not raw:
+        raise HTTPException(status_code=401, detail="Speak your agent code to enter.")
+    token_hash = hash_session_token(raw)
+    row = await db.get_session_record(token_hash)
+    if not row:
+        raise HTTPException(status_code=401, detail="Session locked or expired.")
+
+    # Verify NIST FIPS 204 ML-DSA-65 post-quantum signature on every PQ session
+    if row.get("pq_signature") is not None and row.get("expires_epoch") is not None:
+        ok = verify_session_pq(
+            pq_public_key,
+            bytes(row["pq_signature"]),
+            row["id"],
+            row["token_hash"],
+            int(row["expires_epoch"]),
+        )
+        if not ok:
+            raise HTTPException(status_code=401, detail="Post-quantum session signature invalid.")
+
+    return UserProfile(
+        id=row["id"],
+        display_name=row["display_name"],
+        agent_name=row["agent_name"],
+        crypto_suite=PQ_SUITE_LABEL,
+        created_at=row["created_at"],
+    )
+
+
+async def _run_goal_thread(
+    user_id: str,
+    goal: GoalResponse,
+    thread_id: str | None = None,
+    extra_state: dict[str, Any] | None = None,
+) -> None:
+    tid = thread_id or goal.id
+    config = {"configurable": {"thread_id": tid}}
+    initial_state: dict[str, Any] = {
+        "user_id": user_id,
+        "goal_id": goal.id,
+        "raw_intent": goal.raw_intent,
+        "autonomy": goal.autonomy,
+        "attachments": [a.model_dump() for a in goal.attachments],
+        "title": goal.title,
+    }
+    if extra_state:
+        initial_state.update(extra_state)
+    try:
+        await agent_graph.ainvoke(initial_state, config=config)
+    except Exception as exc:
+        logger.exception("Agent thread failed for %s", goal.id)
+        err_msg = f"Agent encountered an error: {str(exc)[:180]}"
+        act = await db.add_activity(user_id, goal.id, err_msg, "error")
+        fallback_status = "mission" if goal.mission else "deferred"
+        updated = await db.update_goal(
+            goal.id,
+            status=fallback_status,
+            current_step=err_msg,
+        )
+        await event_bus.publish(user_id, "agent.step", act.model_dump(mode="json"))
+        if updated:
+            await event_bus.publish(user_id, "goal.updated", updated.model_dump(mode="json"))
+
+
+async def _resume_goal_thread(user_id: str, goal_id: str, decision: dict[str, Any]) -> None:
+    tid = await db.get_thread_id(goal_id)
+    config = {"configurable": {"thread_id": tid}}
+    try:
+        await agent_graph.ainvoke(Command(resume=decision), config=config)
+    except Exception as exc:
+        logger.exception("Agent resume failed for %s", goal_id)
+        err_msg = f"Resume failed: {str(exc)[:180]}"
+        act = await db.add_activity(user_id, goal_id, err_msg, "error")
+        goal = await db.get_goal(goal_id, user_id)
+        fallback_status = "mission" if (goal and goal.mission) else "deferred"
+        updated = await db.update_goal(
+            goal_id,
+            status=fallback_status,
+            current_step=err_msg,
+        )
+        await event_bus.publish(user_id, "agent.step", act.model_dump(mode="json"))
+        if updated:
+            await event_bus.publish(user_id, "goal.updated", updated.model_dump(mode="json"))
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global agent_graph, pq_public_key, pq_secret_key
+    await db.open()
+    await event_bus.start()
+    assert db.pool is not None
+    pq_public_key, pq_secret_key = await db.get_or_create_pq_keypair(
+        "primary_ml_dsa_65",
+        "ML-DSA-65 (FIPS 204)",
+        generate_ml_dsa_keypair,
+    )
+    checkpointer = AsyncPostgresSaver(db.pool)
+    await checkpointer.setup()
+    agent_graph = build_agent_graph(checkpointer, storage)
+
+    # Auto-recover any user-scoped goals interrupted mid-flight by a server reload or deploy
+    orphaned = await db.list_orphaned_working_goals()
+    for g, owner_id in orphaned:
+        logger.info("Recovering orphaned working goal %s for %s", g.id, owner_id)
+        new_tid = f"{g.id}_rec_{int(time.time())}"
+        await db.set_thread_id(g.id, new_tid)
+        extra = None
+        if g.mission and g.mission.active_step_id:
+            extra = {
+                "mission": g.mission.model_dump(),
+                "active_mission_step_id": g.mission.active_step_id,
+                "recalled_memories": g.recalled_memories,
+            }
+        _track_task(
+            asyncio.create_task(_run_goal_thread(owner_id, g, thread_id=new_tid, extra_state=extra))
+        )
+
+    logger.info("do-agentic API ready (storage=%s)", storage.mode)
+    yield
+    for task in list(_running_tasks):
+        task.cancel()
+    await event_bus.stop()
+    await db.close()
+
+
+settings = get_settings()
+
+app = FastAPI(
+    title="do-agentic API",
+    version="0.3.0",
+    description="GaaS (Agentic-as-a-Service) Todo backend with Agent-Code Handshake Auth, LangGraph, pgvector, and Tigris.",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ---------- Health ----------
+
+
+@app.get("/api/health", response_model=HealthResponse)
+async def health() -> HealthResponse:
+    return HealthResponse(
+        status="ok",
+        storage_mode=storage.mode,  # type: ignore[arg-type]
+        redis_enabled=event_bus.redis_connected,
+        model=settings.openai_model,
+    )
+
+
+# ---------- Agent-Native Handshake Auth (Zero Login/Register Forms!) ----------
+
+
+@app.post("/api/auth/handshake", response_model=HandshakeResponse)
+async def auth_handshake(payload: HandshakeRequest, request: Request) -> HandshakeResponse:
+    """Tell your agent your secret code (even casually in a sentence) to unlock your private stage."""
+    ip = _client_ip(request)
+    rl = await event_bus.allow_rate_limit(f"hs:{ip}", max_requests=15, window_seconds=60)
+    if rl is False or (rl is None and not handshake_limiter.allow(ip)):
+        raise HTTPException(status_code=429, detail="Slow down — too many code attempts. Wait a minute.")
+
+    normalized = normalize_agent_code(payload.message)
+    if len(normalized) < 4:
+        return HandshakeResponse(
+            status="unknown_code",
+            agent_reply="That code is a bit short. Speak your full agent code, or wake a new private agent below.",
+            extracted_code=normalized or None,
+            suggested_code=generate_agent_code(),
+        )
+
+    lookup = code_lookup_digest(normalized)
+    record = await db.get_user_record_by_code_lookup(lookup)
+    # Seamless backward lookup for any pre-PQ v0 account (transparently upgraded below!)
+    if not record:
+        record = await db.get_user_record_by_code_lookup(legacy_code_lookup_digest(normalized))
+
+    if record and verify_agent_code(normalized, record["code_hash"]):
+        if not is_pq_hash(record["code_hash"]) or record["code_lookup"] != lookup:
+            await db.update_user_code(record["id"], lookup, hash_agent_code(normalized))
+
+        raw_token = await _issue_pq_session(record["id"])
+        user = UserProfile(
+            id=record["id"],
+            display_name=record["display_name"],
+            agent_name=record["agent_name"],
+            crypto_suite=PQ_SUITE_LABEL,
+            created_at=record["created_at"],
+        )
+        return HandshakeResponse(
+            status="authenticated",
+            agent_reply=f"Welcome back, {user.display_name}. {user.agent_name} is online (PQ-verified).",
+            token=raw_token,
+            user=user,
+        )
+
+    # Concierge response instead of a harsh SaaS error!
+    return HandshakeResponse(
+        status="unknown_code",
+        agent_reply="I don't recognize that code yet. Want me to wake a new private agent using that code, or mint a fresh one?",
+        extracted_code=normalized,
+        suggested_code=generate_agent_code(),
+    )
+
+
+@app.post("/api/auth/awaken", response_model=AwakenAgentResponse)
+async def auth_awaken(payload: AwakenAgentRequest, request: Request) -> AwakenAgentResponse:
+    """Wake a brand-new private agent and mint a memorable Agent Code (or claim a custom passphrase)."""
+    ip = _client_ip(request)
+    if not handshake_limiter.allow(f"awaken:{ip}"):
+        raise HTTPException(status_code=429, detail="Too many new agents awakened. Wait a minute.")
+
+    if payload.custom_code and payload.custom_code.strip():
+        agent_code = normalize_agent_code(payload.custom_code)
+        if len(agent_code) < 6:
+            raise HTTPException(
+                status_code=400,
+                detail="Your secret agent code should be at least 6 characters (e.g., two words + a number).",
+            )
+    else:
+        agent_code = generate_agent_code()
+
+    lookup = code_lookup_digest(agent_code)
+    existing = await db.get_user_record_by_code_lookup(lookup)
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail="That secret code is already claimed. Try another phrase or let me mint a unique one.",
+        )
+
+    display_name = payload.display_name.strip() or "Director"
+    agent_name = payload.agent_name.strip() or "Atlas"
+    user = await db.create_user(
+        display_name=display_name,
+        agent_name=agent_name,
+        code_lookup=lookup,
+        code_hash=hash_agent_code(agent_code),
+    )
+    raw_token = await _issue_pq_session(user.id)
+
+    return AwakenAgentResponse(
+        token=raw_token,
+        user=user,
+        agent_code=agent_code,
+        agent_reply=f"{agent_name} is awake and protected with post-quantum cryptography (ML-DSA-65 + SHA3-512). Keep this code to unlock your stage anytime.",
+    )
+
+
+@app.get("/api/auth/me", response_model=UserProfile)
+async def auth_me(user: UserProfile = Depends(get_current_user)) -> UserProfile:
+    return user
+
+
+@app.post("/api/auth/rotate", response_model=RotateCodeResponse)
+async def auth_rotate_code(
+    payload: RotateCodeRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> RotateCodeResponse:
+    if payload.custom_code and payload.custom_code.strip():
+        new_code = normalize_agent_code(payload.custom_code)
+        if len(new_code) < 6:
+            raise HTTPException(status_code=400, detail="New code must be at least 6 characters.")
+    else:
+        new_code = generate_agent_code()
+
+    lookup = code_lookup_digest(new_code)
+    existing = await db.get_user_record_by_code_lookup(lookup)
+    if existing and existing["id"] != user.id:
+        raise HTTPException(status_code=409, detail="That code is already in use. Pick another.")
+
+    await db.update_user_code(user.id, lookup, hash_agent_code(new_code))
+    return RotateCodeResponse(
+        agent_code=new_code,
+        agent_reply=f"Done — your old code is retired. Tell {user.agent_name} this new code next time.",
+    )
+
+
+@app.post("/api/auth/lock")
+async def auth_lock(request: Request) -> dict[str, bool]:
+    raw = _extract_raw_token(request)
+    if raw:
+        await db.delete_session(hash_session_token(raw))
+    return {"locked": True}
+
+
+# ---------- Private Per-User Living Stage Endpoints ----------
+
+
+def _build_billing_card(
+    wallet: TokenWallet,
+    user: UserProfile,
+    *,
+    reason: str,
+    pending_intent: str | None = None,
+) -> BillingCardPayload:
+    packs = [BillingPackOption.model_validate(pack_to_dict(p)) for p in TOKEN_PACKS.values()]
+    if reason == "depleted":
+        headline = f"{user.agent_name} needs fuel to keep working"
+        note = (
+            f"You've used all {wallet.tokens_limit:,} tokens on your {wallet.plan_tier} plan. "
+            f"Pick a Bank of Georgia (BOG) token refill below — the second it clears, I'll automatically run your goal."
+        )
+    else:
+        headline = f"Refuel {user.agent_name} via Bank of Georgia"
+        note = (
+            f"You have {wallet.tokens_remaining:,} of {wallet.tokens_limit:,} tokens left "
+            f"({wallet.pct_used:.0f}% used on {wallet.plan_tier}). Tap a pack to check out seamlessly with BOG."
+        )
+    return BillingCardPayload(
+        headline=headline,
+        agent_note=note,
+        reason=reason,  # type: ignore[arg-type]
+        pending_intent=pending_intent,
+        tokens_used=wallet.tokens_used,
+        tokens_limit=wallet.tokens_limit,
+        tokens_remaining=wallet.tokens_remaining,
+        bog_mode=wallet.bog_mode,
+        packs=packs,
+    )
+
+
+async def _spawn_billing_goal(
+    user: UserProfile,
+    wallet: TokenWallet,
+    *,
+    reason: str,
+    raw_intent: str,
+    pending_intent: str | None = None,
+) -> GoalResponse:
+    card = _build_billing_card(wallet, user, reason=reason, pending_intent=pending_intent)
+    goal = await db.create_goal(
+        user_id=user.id,
+        raw_intent=raw_intent,
+        autonomy="prep",
+        attachments=[],
+    )
+    updated = await db.update_goal(
+        goal.id,
+        title="Refuel Agent Tokens (BOG)",
+        status="needs_call",
+        card=card.model_dump(),
+        clear_current_step=True,
+    )
+    assert updated is not None
+    act = await db.add_activity(
+        user.id,
+        updated.id,
+        "Prepared Bank of Georgia (BOG) agentic refill card",
+        "card",
+    )
+    await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
+    await event_bus.publish(user.id, "agent.step", act.model_dump(mode="json"))
+    return updated
+
+
+async def _finalize_paid_order(order_id: str) -> tuple[dict[str, Any] | None, TokenWallet | None, GoalResponse | None]:
+    row, newly_fulfilled = await db.fulfill_payment_order(order_id)
+    if not row:
+        return None, None, None
+
+    user_id = str(row["user_id"])
+    wallet = await db.get_token_wallet(user_id)
+    resumed_goal: GoalResponse | None = None
+
+    if newly_fulfilled:
+        await event_bus.publish(user_id, "tokens.updated", wallet.model_dump(mode="json"))
+        pack = TOKEN_PACKS.get(str(row["plan_id"]))
+        pack_name = pack.name if pack else str(row["plan_id"]).title()
+        tokens_added = int(row["tokens_amount"])
+        amount_gel = float(row["amount_gel"])
+
+        # Turn the billing card into a clean Payment Receipt Dossier in Handled
+        billing_goal_id = row.get("goal_id")
+        if billing_goal_id:
+            receipt = FinalArtifact(
+                outcome_title=f"BOG Payment Confirmed · {pack_name}",
+                summary=(
+                    f"Added +{tokens_added:,} tokens via Bank of Georgia ({amount_gel:.2f} GEL). "
+                    f"New balance: {wallet.tokens_remaining:,} tokens ready."
+                ),
+                sections=[
+                    ArtifactSection(
+                        heading="Payment Receipt",
+                        items=[
+                            f"Order ID: {row['id']}",
+                            f"Pack: {pack_name} (+{tokens_added:,} tokens)",
+                            f"Amount Paid: {amount_gel:.2f} GEL via {row['provider']}",
+                            f"Active Balance: {wallet.tokens_remaining:,} / {wallet.tokens_limit:,} tokens",
+                        ],
+                    )
+                ],
+                highlights=[f"+{tokens_added:,} tokens credited instantly"],
+                actions=[],
+                follow_ups=[
+                    FollowUpSuggestion(
+                        label="Check my stage & delegate next goal",
+                        intent="Plan my top 3 priorities for today",
+                        autonomy="prep",
+                    )
+                ],
+            )
+            g = await db.update_goal(
+                str(billing_goal_id),
+                status="handled",
+                clear_card=True,
+                clear_current_step=True,
+                artifact=receipt.model_dump(),
+            )
+            act = await db.add_activity(
+                user_id,
+                str(billing_goal_id),
+                f"BOG payment settled: +{tokens_added:,} tokens ({amount_gel:.2f} GEL)",
+                "done",
+            )
+            await event_bus.publish(user_id, "agent.step", act.model_dump(mode="json"))
+            if g:
+                await event_bus.publish(user_id, "goal.updated", g.model_dump(mode="json"))
+
+        # Auto-resume the user's paused intent if they hit 0 tokens mid-drop!
+        pending_intent = row.get("pending_intent")
+        if pending_intent and str(pending_intent).strip():
+            resumed_goal = await db.create_goal(
+                user_id=user_id,
+                raw_intent=str(pending_intent).strip(),
+                autonomy="prep",
+                attachments=[],
+            )
+            act2 = await db.add_activity(
+                user_id,
+                resumed_goal.id,
+                "Fuel restored — auto-resuming your paused intent!",
+                "info",
+            )
+            await event_bus.publish(user_id, "goal.updated", resumed_goal.model_dump(mode="json"))
+            await event_bus.publish(user_id, "agent.step", act2.model_dump(mode="json"))
+            _track_task(asyncio.create_task(_run_goal_thread(user_id, resumed_goal)))
+
+    return row, wallet, resumed_goal
+
+
+@app.get("/api/stage", response_model=StageSnapshotResponse)
+async def get_stage(user: UserProfile = Depends(get_current_user)) -> StageSnapshotResponse:
+    goals = await db.list_goals(user.id)
+    activities = await db.list_activities(user.id, limit=35)
+    memories = await db.list_memories(user.id, limit=25)
+    wallet = await db.get_token_wallet(user.id)
+    return StageSnapshotResponse(
+        goals=goals,
+        activities=activities,
+        memories=memories,
+        wallet=wallet,
+        storage_mode=storage.mode,  # type: ignore[arg-type]
+    )
+
+
+# ---------- Agentic Billing & Bank of Georgia (BOG) Payments ----------
+
+
+@app.get("/api/billing/wallet", response_model=TokenWallet)
+async def billing_wallet(user: UserProfile = Depends(get_current_user)) -> TokenWallet:
+    return await db.get_token_wallet(user.id)
+
+
+@app.post("/api/billing/propose", response_model=GoalResponse)
+async def billing_propose(user: UserProfile = Depends(get_current_user)) -> GoalResponse:
+    """Ask your agent to surface a personalized Bank of Georgia refill card right on your stage."""
+    wallet = await db.get_token_wallet(user.id)
+    reason = "depleted" if wallet.tokens_remaining <= 0 else "requested"
+    return await _spawn_billing_goal(
+        user,
+        wallet,
+        reason=reason,
+        raw_intent="Refuel my agent tokens via Bank of Georgia (BOG)",
+    )
+
+
+@app.post("/api/billing/checkout", response_model=AgenticCheckoutResponse)
+async def billing_checkout(
+    payload: AgenticCheckoutRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> AgenticCheckoutResponse:
+    pack = TOKEN_PACKS.get(payload.plan_id)
+    if not pack:
+        raise HTTPException(status_code=400, detail="Unknown token pack")
+
+    order_id = f"bog_{uuid.uuid4().hex[:14]}"
+    cfg = get_settings()
+
+    if cfg.bog_live_enabled:
+        callback_url = f"{cfg.public_api_url.rstrip('/')}/api/billing/bog/callback"
+        success_url = f"{cfg.public_web_url.rstrip('/')}/?bog_return=success&order_id={order_id}"
+        fail_url = f"{cfg.public_web_url.rstrip('/')}/?bog_return=fail&order_id={order_id}"
+        try:
+            bog_order_id, redirect_url = await bog_client.create_order(
+                external_order_id=order_id,
+                amount_gel=pack.amount_gel,
+                product_id=f"do-tokens-{pack.id}",
+                product_title=f"do. {pack.name} (+{pack.tokens:,} agent tokens)",
+                callback_url=callback_url,
+                success_url=success_url,
+                fail_url=fail_url,
+            )
+        except Exception as exc:
+            logger.exception("BOG order creation failed")
+            raise HTTPException(status_code=502, detail=f"Bank of Georgia API error: {str(exc)[:140]}")
+
+        order = await db.create_payment_order(
+            order_id=order_id,
+            user_id=user.id,
+            plan_id=pack.id,
+            tokens_amount=pack.tokens,
+            amount_gel=pack.amount_gel,
+            provider="bog_live",
+            bog_order_id=bog_order_id,
+            redirect_url=redirect_url,
+            goal_id=payload.goal_id,
+            pending_intent=payload.pending_intent,
+        )
+        return AgenticCheckoutResponse(
+            order=order,
+            mode="bog_live",
+            redirect_url=redirect_url,
+            agent_note=f"Bank of Georgia checkout ready ({pack.amount_gel:.0f} GEL). Opening secure BOG payment page...",
+        )
+
+    # Local dev / Sandbox mode when BOG_CLIENT_ID & BOG_CLIENT_SECRET are not yet configured
+    order = await db.create_payment_order(
+        order_id=order_id,
+        user_id=user.id,
+        plan_id=pack.id,
+        tokens_amount=pack.tokens,
+        amount_gel=pack.amount_gel,
+        provider="bog_sandbox",
+        bog_order_id=f"sandbox_{order_id}",
+        goal_id=payload.goal_id,
+        pending_intent=payload.pending_intent,
+    )
+    return AgenticCheckoutResponse(
+        order=order,
+        mode="bog_sandbox",
+        redirect_url=None,
+        agent_note=(
+            f"BOG Sandbox order ready ({pack.amount_gel:.0f} GEL · +{pack.tokens:,} tokens). "
+            "Confirm below to simulate the Bank of Georgia callback (set BOG_CLIENT_ID & BOG_CLIENT_SECRET in .env for live BOG)."
+        ),
+    )
+
+
+@app.post("/api/billing/bog/callback")
+async def bog_webhook_callback(request: Request) -> dict[str, bool]:
+    """
+    Public Bank of Georgia (BOG) asynchronous webhook (`callback_url`).
+    Always verifies receipt directly against BOG's receipt API before crediting tokens!
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return {"ok": True}
+
+    body_data = body.get("body") if isinstance(body.get("body"), dict) else body
+    bog_order_id = str(body_data.get("order_id") or body_data.get("id") or "").strip()
+    external_order_id = str(body_data.get("external_order_id") or "").strip()
+
+    order_row = None
+    if bog_order_id:
+        order_row = await db.get_payment_order_by_bog_id(bog_order_id)
+    if not order_row and external_order_id:
+        order_row = await db.get_payment_order_record(external_order_id)
+    if not order_row:
+        return {"ok": True}
+
+    if get_settings().bog_live_enabled and order_row.get("bog_order_id"):
+        try:
+            receipt = await bog_client.get_order_receipt(str(order_row["bog_order_id"]))
+            if bog_client.is_receipt_paid(receipt):
+                await _finalize_paid_order(str(order_row["id"]))
+            else:
+                await db.fail_payment_order(str(order_row["id"]))
+        except Exception:
+            logger.exception("BOG receipt verification failed for %s", order_row["id"])
+    return {"ok": True}
+
+
+@app.post("/api/billing/orders/{order_id}/verify", response_model=BogSandboxCompleteResponse)
+async def verify_bog_order(
+    order_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> BogSandboxCompleteResponse:
+    """Called when the user returns from BOG redirect URL to confirm receipt immediately."""
+    row = await db.get_payment_order_record(order_id, user.id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    resumed_goal: GoalResponse | None = None
+    if row["status"] == "pending" and row["provider"] == "bog_live" and row.get("bog_order_id"):
+        try:
+            receipt = await bog_client.get_order_receipt(str(row["bog_order_id"]))
+            if bog_client.is_receipt_paid(receipt):
+                row, _, resumed_goal = await _finalize_paid_order(order_id)
+            else:
+                row = await db.fail_payment_order(order_id)
+        except Exception:
+            pass
+
+    assert row is not None
+    wallet = await db.get_token_wallet(user.id)
+    summary = PaymentOrderSummary(
+        id=row["id"],
+        plan_id=row["plan_id"],
+        tokens_amount=int(row["tokens_amount"]),
+        amount_gel=float(row["amount_gel"]),
+        currency=row["currency"],
+        provider=row["provider"],
+        bog_order_id=row["bog_order_id"],
+        status=row["status"],
+        created_at=row["created_at"],
+        paid_at=row["paid_at"],
+    )
+    msg = (
+        f"Payment confirmed via Bank of Georgia! +{summary.tokens_amount:,} tokens are live."
+        if summary.status == "paid"
+        else "Payment did not complete — no tokens charged."
+    )
+    return BogSandboxCompleteResponse(
+        order=summary,
+        wallet=wallet,
+        resumed_goal=resumed_goal,
+        agent_reply=msg,
+    )
+
+
+@app.post("/api/billing/orders/{order_id}/sandbox-complete", response_model=BogSandboxCompleteResponse)
+async def bog_sandbox_complete(
+    order_id: str,
+    payload: BogSandboxCompleteRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> BogSandboxCompleteResponse:
+    """Dev-only BOG Sandbox simulator — disabled automatically once live BOG keys are configured."""
+    if get_settings().bog_live_enabled:
+        raise HTTPException(status_code=403, detail="Sandbox disabled while live BOG credentials are active.")
+
+    row = await db.get_payment_order_record(order_id, user.id)
+    if not row or row["provider"] != "bog_sandbox":
+        raise HTTPException(status_code=404, detail="Sandbox order not found")
+
+    resumed_goal: GoalResponse | None = None
+    if payload.outcome == "paid":
+        row, wallet, resumed_goal = await _finalize_paid_order(order_id)
+        assert row is not None and wallet is not None
+        reply = f"BOG Sandbox payment confirmed! +{int(row['tokens_amount']):,} tokens credited to your stage."
+    else:
+        row = await db.fail_payment_order(order_id)
+        assert row is not None
+        wallet = await db.get_token_wallet(user.id)
+        reply = "BOG Sandbox payment cancelled — you can pick another pack anytime."
+
+    summary = PaymentOrderSummary(
+        id=row["id"],
+        plan_id=row["plan_id"],
+        tokens_amount=int(row["tokens_amount"]),
+        amount_gel=float(row["amount_gel"]),
+        currency=row["currency"],
+        provider=row["provider"],
+        bog_order_id=row["bog_order_id"],
+        status=row["status"],
+        created_at=row["created_at"],
+        paid_at=row["paid_at"],
+    )
+    return BogSandboxCompleteResponse(
+        order=summary,
+        wallet=wallet,
+        resumed_goal=resumed_goal,
+        agent_reply=reply,
+    )
+
+
+@app.post("/api/goals", response_model=GoalResponse)
+async def create_goal(
+    payload: CreateGoalRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> GoalResponse:
+    raw_intent = payload.raw_intent.strip()
+    wallet = await db.get_token_wallet(user.id)
+
+    # Agentic Billing: if the user asks to buy/top up tokens OR ran out of 50k free tokens,
+    # surface a native Bank of Georgia BillingCard directly on the Living Stage!
+    if is_billing_intent(raw_intent):
+        return await _spawn_billing_goal(
+            user,
+            wallet,
+            reason="depleted" if wallet.tokens_remaining <= 0 else "requested",
+            raw_intent=raw_intent,
+        )
+
+    if wallet.tokens_remaining <= 0:
+        return await _spawn_billing_goal(
+            user,
+            wallet,
+            reason="depleted",
+            raw_intent=f"Refuel tokens to run: {raw_intent[:80]}",
+            pending_intent=raw_intent,
+        )
+
+    goal = await db.create_goal(
+        user_id=user.id,
+        raw_intent=raw_intent,
+        autonomy=payload.autonomy,
+        attachments=payload.attachments,
+    )
+    act = await db.add_activity(user.id, goal.id, f"Captured intent ({goal.autonomy} mode)", "info")
+    await event_bus.publish(user.id, "goal.updated", goal.model_dump(mode="json"))
+    await event_bus.publish(user.id, "agent.step", act.model_dump(mode="json"))
+
+    task = asyncio.create_task(_run_goal_thread(user.id, goal))
+    _track_task(task)
+    return goal
+
+
+@app.post("/api/goals/{goal_id}/decide", response_model=GoalResponse)
+async def decide_goal(
+    goal_id: str,
+    payload: UserDecisionRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> GoalResponse:
+    goal = await db.get_goal(goal_id, user.id)
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+
+    # Handle dropping/deferring a BillingCard cleanly without calling LangGraph resume
+    if goal.card and goal.card.card_type == "billing":
+        if payload.action == "drop":
+            dropped = FinalArtifact(
+                outcome_title="Dismissed Top-Up",
+                summary="You dismissed the Bank of Georgia token refill card.",
+            )
+            updated = await db.update_goal(
+                goal_id,
+                status="handled",
+                clear_card=True,
+                clear_current_step=True,
+                artifact=dropped.model_dump(),
+            )
+        else:
+            updated = await db.update_goal(goal_id, status="deferred", clear_current_step=True)
+        assert updated is not None
+        await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
+        return updated
+
+    if payload.action in ("steer", "approve", "select_option"):
+        wallet = await db.get_token_wallet(user.id)
+        if wallet.tokens_remaining <= 0:
+            return await _spawn_billing_goal(
+                user,
+                wallet,
+                reason="depleted",
+                raw_intent=f"Refuel tokens to continue: {goal.title}",
+            )
+
+    if payload.action == "steer":
+        label = payload.steer_chip or payload.nudge or "Steering..."
+        updated = await db.update_goal(
+            goal_id,
+            status="working",
+            current_step=f"Re-working with steer: {label}",
+        )
+    elif payload.action in ("approve", "select_option"):
+        updated = await db.update_goal(
+            goal_id,
+            status="working",
+            current_step="Applying your decision...",
+        )
+    else:
+        updated = goal
+
+    assert updated is not None
+    await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
+
+    task = asyncio.create_task(_resume_goal_thread(user.id, goal_id, payload.model_dump()))
+    _track_task(task)
+    return updated
+
+
+@app.post("/api/goals/{goal_id}/mission/steps/{step_id}/toggle", response_model=GoalResponse)
+async def toggle_mission_step(
+    goal_id: str,
+    step_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> GoalResponse:
+    goal = await db.get_goal(goal_id, user.id)
+    if not goal or not goal.mission:
+        raise HTTPException(status_code=404, detail="Active mission not found")
+
+    mission = goal.mission
+    found = False
+    toggled_title = ""
+    new_status = "done"
+    for idx, s in enumerate(mission.steps):
+        if s.id == step_id:
+            found = True
+            toggled_title = s.title
+            new_status = "pending" if s.status == "done" else "done"
+            mission.steps[idx] = s.model_copy(update={"status": new_status})
+            break
+
+    if not found:
+        raise HTTPException(status_code=404, detail="Mission step not found")
+
+    updated = await db.update_goal(goal_id, mission=mission.model_dump())
+    assert updated is not None
+    act = await db.add_activity(
+        user.id,
+        goal_id,
+        f"{'Completed' if new_status == 'done' else 'Reopened'} step: {toggled_title}",
+        "done" if new_status == "done" else "info",
+    )
+    await event_bus.publish(user.id, "agent.step", act.model_dump(mode="json"))
+    await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
+    return updated
+
+
+@app.post("/api/goals/{goal_id}/mission/steps/{step_id}/run", response_model=GoalResponse)
+async def run_mission_step(
+    goal_id: str,
+    step_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> GoalResponse:
+    goal = await db.get_goal(goal_id, user.id)
+    if not goal or not goal.mission:
+        raise HTTPException(status_code=404, detail="Active mission not found")
+
+    mission = goal.mission
+    step = next((s for s in mission.steps if s.id == step_id), None)
+    if not step:
+        raise HTTPException(status_code=404, detail="Mission step not found")
+
+    mission.active_step_id = step_id
+    updated = await db.update_goal(
+        goal_id,
+        status="working",
+        clear_card=True,
+        mission=mission.model_dump(),
+        current_step=f"Agent taking over step: {step.title}...",
+    )
+    assert updated is not None
+    await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
+
+    new_thread_id = f"{goal.id}_step_{step_id}_{int(time.time())}"
+    await db.set_thread_id(goal.id, new_thread_id)
+    _track_task(
+        asyncio.create_task(
+            _run_goal_thread(
+                user.id,
+                updated,
+                thread_id=new_thread_id,
+                extra_state={
+                    "mission": mission.model_dump(),
+                    "active_mission_step_id": step_id,
+                    "single_step_only": True,
+                    "recalled_memories": goal.recalled_memories,
+                },
+            )
+        )
+    )
+    return updated
+
+
+@app.post("/api/goals/{goal_id}/mission/complete", response_model=GoalResponse)
+async def complete_mission(
+    goal_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> GoalResponse:
+    goal = await db.get_goal(goal_id, user.id)
+    if not goal or not goal.mission:
+        raise HTTPException(status_code=404, detail="Active mission not found")
+
+    updated = await db.update_goal(
+        goal_id,
+        status="working",
+        clear_card=True,
+        current_step="Wrapping up your full Mission Dossier...",
+    )
+    assert updated is not None
+    await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
+
+    async def _wrap() -> None:
+        try:
+            await synthesize_mission_dossier(user.id, updated)
+        except Exception as exc:
+            logger.exception("Mission wrap failed for %s", goal_id)
+            await db.update_goal(goal_id, status="mission", current_step=str(exc)[:160])
+            g = await db.get_goal(goal_id, user.id)
+            if g:
+                await event_bus.publish(user.id, "goal.updated", g.model_dump(mode="json"))
+
+    _track_task(asyncio.create_task(_wrap()))
+    return updated
+
+
+@app.patch("/api/goals/{goal_id}/autonomy", response_model=GoalResponse)
+async def update_autonomy(
+    goal_id: str,
+    payload: UpdateAutonomyRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> GoalResponse:
+    goal = await db.get_goal(goal_id, user.id)
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    updated = await db.update_goal(goal_id, autonomy=payload.autonomy)
+    assert updated is not None
+    await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
+    return updated
+
+
+@app.post("/api/goals/{goal_id}/reopen", response_model=GoalResponse)
+async def reopen_goal(
+    goal_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> GoalResponse:
+    goal = await db.get_goal(goal_id, user.id)
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+
+    updated = await db.update_goal(
+        goal_id,
+        status="working",
+        clear_card=True,
+        clear_mission=True,
+        current_step="Waking goal back onto your stage...",
+    )
+    assert updated is not None
+    await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
+
+    new_thread_id = f"{goal.id}_reopen_{int(updated.updated_at.timestamp())}"
+    await db.set_thread_id(goal.id, new_thread_id)
+    _track_task(asyncio.create_task(_run_goal_thread(user.id, updated, thread_id=new_thread_id)))
+    return updated
+
+
+@app.delete("/api/goals/{goal_id}")
+async def delete_goal(
+    goal_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> dict[str, bool]:
+    ok = await db.delete_goal(goal_id, user.id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    await event_bus.publish(user.id, "goal.deleted", {"id": goal_id})
+    return {"deleted": True}
+
+
+@app.post("/api/attachments", response_model=AttachmentMeta)
+async def upload_attachment(
+    file: UploadFile = File(...),
+    _user: UserProfile = Depends(get_current_user),
+) -> AttachmentMeta:
+    data = await file.read()
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File too large (10MB max)")
+    return storage.upload_bytes(
+        data=data,
+        filename=file.filename or "upload.bin",
+        content_type=file.content_type or "application/octet-stream",
+    )
+
+
+@app.delete("/api/memories/{memory_id}")
+async def delete_memory(
+    memory_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> dict[str, bool]:
+    ok = await db.delete_memory(memory_id, user.id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    await event_bus.publish(user.id, "memory.deleted", {"id": memory_id})
+    return {"deleted": True}
+
+
+@app.get("/api/events")
+async def stream_events(user: UserProfile = Depends(get_current_user)) -> EventSourceResponse:
+    return EventSourceResponse(event_bus.subscribe(user.id))

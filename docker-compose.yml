@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: do-agentic-postgres
+    environment:
+      POSTGRES_USER: do_agentic
+      POSTGRES_PASSWORD: do_agentic_dev
+      POSTGRES_DB: do_agentic
+    ports:
+      - "5455:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U do_agentic -d do_agentic"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

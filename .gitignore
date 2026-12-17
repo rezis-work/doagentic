@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Environment & Secrets (NEVER commit .env)
+.env
+.env.*
+!.env.example
+
+# Local dev uploads & data
+apps/api/.local_uploads/
+*.db
+*.sqlite3
+
+# OS & Editor
+.DS_Store
+.vscode/
+.idea/

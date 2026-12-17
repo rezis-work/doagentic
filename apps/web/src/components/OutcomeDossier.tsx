@@ -1,0 +1,221 @@
+import { useState } from 'react'
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
+import { motion } from 'motion/react'
+import type { AutonomyLevel, FollowUpSuggestion, Goal } from '../api/client'
+import { ActionButtonBar } from './ActionButtonBar'
+
+interface OutcomeDossierProps {
+  goal: Goal
+  onBack: () => void
+  onFollowUp: (intent: string, autonomy: AutonomyLevel) => void
+  onDelete: (goalId: string) => void
+}
+
+export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDossierProps) {
+  const [copied, setCopied] = useState(false)
+  const art = goal.artifact
+
+  const copyDraft = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // ignore
+    }
+  }
+
+  const handleFollowUp = (f: FollowUpSuggestion) => {
+    onFollowUp(f.intent, f.autonomy || 'prep')
+    onBack()
+  }
+
+  return (
+    <motion.article
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -10 }}
+      transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+      className="overflow-hidden rounded-2xl border border-emerald-400/20 bg-[#12151C] shadow-[0_28px_70px_-30px_rgba(0,0,0,0.95)]"
+    >
+      <div className="h-[2px] w-full bg-gradient-to-r from-emerald-400 via-emerald-300/40 to-transparent" />
+
+      <div className="p-6 sm:p-8">
+        {/* Top Navigation Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-white/25 hover:bg-white/[0.08]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Stage</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-medium text-emerald-200">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Outcome Dossier
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onDelete(goal.id)
+                onBack()
+              }}
+              title="Remove outcome"
+              className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-300"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Hero */}
+        <div className="mt-6">
+          <p className="font-mono text-[11px] text-zinc-500">
+            Original intent: “{goal.raw_intent}”
+          </p>
+          <h1
+            className="mt-2 text-3xl sm:text-4xl leading-tight text-[#F4F2EC]"
+            style={{ fontFamily: 'var(--font-serif)' }}
+          >
+            {art?.outcome_title || goal.title}
+          </h1>
+          <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-zinc-300">
+            {art?.summary}
+          </p>
+        </div>
+
+        {/* Executable Action Bar */}
+        {art?.actions && art.actions.length > 0 && (
+          <div className="mt-6 rounded-xl border border-white/[0.08] bg-[#0C0E14] p-4">
+            <p className="mb-2.5 font-mono text-[10px] uppercase tracking-widest text-zinc-500">
+              Ready to Execute
+            </p>
+            <ActionButtonBar actions={art.actions} size="md" />
+          </div>
+        )}
+
+        {/* Copyable Draft / Ready Text */}
+        {art?.copyable_text && (
+          <div className="mt-6 rounded-xl border border-white/[0.08] bg-[#0C0E14] p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
+                Ready-to-Use Text
+              </span>
+              <button
+                type="button"
+                onClick={() => void copyDraft(art.copyable_text!)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200 transition hover:bg-emerald-400/20"
+              >
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#F4F2EC]">
+              {art.copyable_text}
+            </p>
+          </div>
+        )}
+
+        {/* Structured Multi-Section Dossier Grid */}
+        {art?.sections && art.sections.length > 0 && (
+          <div className="mt-6 grid gap-4 sm:grid-cols-2">
+            {art.sections.map((sec, idx) => (
+              <div
+                key={idx}
+                className="rounded-xl border border-white/[0.08] bg-[#0E1016] p-4"
+              >
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-200/90">
+                  {sec.heading}
+                </h3>
+                <ul className="mt-3 space-y-2">
+                  {(sec.items || []).map((item, i) => (
+                    <li
+                      key={i}
+                      className="flex items-start gap-2 text-xs leading-relaxed text-zinc-300"
+                    >
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400/70" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Key Highlights (fallback / summary bullets) */}
+        {art?.highlights && art.highlights.length > 0 && (!art.sections || art.sections.length === 0) && (
+          <div className="mt-6 rounded-xl border border-white/[0.08] bg-[#0E1016] p-5">
+            <h3 className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
+              Key Highlights
+            </h3>
+            <ul className="mt-3 space-y-2">
+              {art.highlights.map((h, i) => (
+                <li key={i} className="flex items-start gap-2 text-sm text-zinc-300">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  <span>{h}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Source Links */}
+        {art?.links && art.links.length > 0 && (
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+              Sources:
+            </span>
+            {art.links.map((l, idx) => (
+              <a
+                key={idx}
+                href={l.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-xs text-zinc-300 transition hover:border-amber-300/40 hover:text-amber-100"
+              >
+                <span className="max-w-[200px] truncate">{l.label}</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            ))}
+          </div>
+        )}
+
+        {/* "Keep Going" Follow-up Chaining Pills */}
+        {art?.follow_ups && art.follow_ups.length > 0 && (
+          <div className="mt-7 border-t border-white/[0.07] pt-5">
+            <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+              <span className="font-medium text-zinc-300">Keep going — chain next action</span>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {art.follow_ups.map((f, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => handleFollowUp(f)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/25 bg-amber-300/[0.08] px-3.5 py-1.5 text-xs font-medium text-amber-100 transition hover:border-amber-300/50 hover:bg-amber-300/15"
+                >
+                  <span>{f.label}</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </motion.article>
+  )
+}
