@@ -3313,7 +3313,9 @@ async def create_public_lock(
         pass
 
     rule_clean = payload.secret_prompt.strip()
-    mode, _hint = await classify_secret_prompt(rule_clean)
+    lang = _req_lang(request, payload.lang, rule_clean)
+    classified = await classify_secret_prompt(rule_clean, lang)
+    mode = classified.mode
     enc = encrypt_secret_prompt(rule_clean)
     row = await db.create_public_lock_game(
         creator_user_id=creator_uid,
@@ -3338,7 +3340,7 @@ async def _mint_public_lock_challenge(
     row: dict[str, Any], lang: str
 ) -> tuple[str, str]:
     secret_rule = decrypt_secret_prompt(str(row["secret_prompt_enc"]))
-    challenge_msg, challenge_ctx = await generate_gate_challenge(
+    out = await generate_gate_challenge(
         secret_prompt=secret_rule,
         mode=str(row.get("secret_prompt_mode") or "direct"),
         agent_name="Atlas",
@@ -3350,12 +3352,12 @@ async def _mint_public_lock_challenge(
         f"plchal:{cid}",
         {
             "slug": str(row["slug"]),
-            "challenge_message": challenge_msg,
-            "challenge_context": challenge_ctx,
+            "challenge_message": out.challenge_message,
+            "server_expected_notes": out.server_expected_notes,
         },
         ttl_seconds=600,
     )
-    return cid, challenge_msg
+    return cid, out.challenge_message
 
 
 @app.get("/api/public/locks/{slug}", response_model=PublicLockInfoResponse)
@@ -3428,7 +3430,7 @@ async def attempt_public_lock(
     verdict = await judge_secret_prompt_attempt(
         secret_prompt=secret_rule,
         challenge_message=str(chal.get("challenge_message") or ""),
-        challenge_context=str(chal.get("challenge_context") or ""),
+        server_expected_notes=str(chal.get("server_expected_notes") or ""),
         user_attempt=payload.attempt,
         agent_name="Atlas",
         display_name=payload.player_name.strip() or "Challenger",
