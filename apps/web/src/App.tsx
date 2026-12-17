@@ -295,6 +295,7 @@ export function App() {
     attachments: AttachmentMeta[],
   ) => {
     setActiveDossierId(null)
+    setMobileTab('stage')
     const created = await api.createGoal(rawIntent, autonomy, attachments)
     upsertGoal(created)
   }
@@ -402,7 +403,7 @@ export function App() {
             </button>
             <span className="hidden h-4 w-[1px] bg-white/10 sm:inline-block" />
             <div className="flex min-w-0 items-center gap-1.5 text-xs text-zinc-400 sm:gap-2">
-              <span className="relative flex h-2 w-2 shrink-0">
+              <span className="relative flex h-2 w-2 shrink-0" title={connected ? `${user.agent_name} · ${t('live')}` : t('connecting')}>
                 {connected && (
                   <span className="agent-pulse-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
                 )}
@@ -412,7 +413,7 @@ export function App() {
                   }`}
                 />
               </span>
-              <span className="truncate">
+              <span className="hidden truncate sm:inline">
                 {connected ? `${user.agent_name} · ${t('live')}` : t('connecting')}
               </span>
               <span className="hidden shrink-0 items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-500 sm:inline-flex">
@@ -793,7 +794,7 @@ export function App() {
                 </span>
               )}
             </div>
-            <span className="max-w-full truncate">{t('handled')}</span>
+            <span className="max-w-full truncate">{t('handled_short')}</span>
           </button>
 
           {/* Center Floating Voice Delegation Orb */}
