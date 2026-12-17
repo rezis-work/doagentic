@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import re
@@ -5,6 +6,7 @@ import secrets
 import time
 from collections import defaultdict
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from dilithium_py.ml_dsa import ML_DSA_65
 
 from app.config import get_settings
@@ -205,3 +207,36 @@ class SlidingWindowRateLimiter:
 
 
 handshake_limiter = SlidingWindowRateLimiter(max_requests=15, window_seconds=60)
+
+
+# ---------- Living Secret Prompt: Handle Normalization & AES-256-GCM Encryption ----------
+
+
+def normalize_handle(raw: str) -> str:
+    """Normalize a user handle (supports Latin & Georgian Mkhedruli script, strips leading @)."""
+    text = raw.strip().lstrip("@").lower()
+    text = re.sub(r"[^a-z0-9\u10d0-\u10fa_-]+", "-", text).strip("-_")
+    return text[:32]
+
+
+def _prompt_aes_key() -> bytes:
+    secret = get_settings().auth_secret_key.encode("utf-8")
+    return hashlib.sha3_256(secret + b"|do-agentic:living-secret-prompt:v1").digest()
+
+
+def encrypt_secret_prompt(plaintext: str) -> str:
+    """Encrypt the owner's Living Secret Prompt at rest with AES-256-GCM."""
+    nonce = secrets.token_bytes(12)
+    ct = AESGCM(_prompt_aes_key()).encrypt(nonce, plaintext.strip().encode("utf-8"), b"living-prompt-v1")
+    return "aesgcm1:" + base64.urlsafe_b64encode(nonce + ct).decode("ascii")
+
+
+def decrypt_secret_prompt(ciphertext: str) -> str:
+    """Decrypt a stored AES-256-GCM Living Secret Prompt."""
+    if not ciphertext:
+        return ""
+    if not ciphertext.startswith("aesgcm1:"):
+        return ciphertext
+    raw = base64.urlsafe_b64decode(ciphertext[len("aesgcm1:") :].encode("ascii"))
+    nonce, ct = raw[:12], raw[12:]
+    return AESGCM(_prompt_aes_key()).decrypt(nonce, ct, b"living-prompt-v1").decode("utf-8")

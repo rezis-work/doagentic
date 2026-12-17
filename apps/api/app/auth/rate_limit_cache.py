@@ -182,6 +182,38 @@ class DistributedGuardAndCache:
             return False, retry
         return True, 0
 
+    async def check_prompt_knock(self, ip: str, handle: str) -> tuple[bool, int]:
+        ok, retry = await self.check_lockout(ip)
+        if not ok:
+            return False, retry
+        ok, retry = await self._hit_window(f"rl:pknock:ip:{ip}", limit=10, window_sec=60)
+        if not ok:
+            return False, retry
+        ok, retry = await self._hit_window(f"rl:pknock:h:{handle}", limit=10, window_sec=60)
+        if not ok:
+            return False, retry
+        return True, 0
+
+    async def check_prompt_verify(self, ip: str, handle: str) -> tuple[bool, int]:
+        ok, retry = await self.check_lockout(ip)
+        if not ok:
+            return False, retry
+        ok, retry = await self._hit_window(f"rl:pver:ip:{ip}", limit=8, window_sec=60)
+        if not ok:
+            return False, retry
+        ok, retry = await self._hit_window(f"rl:pver:h:{handle}", limit=8, window_sec=60)
+        if not ok:
+            return False, retry
+        return True, 0
+
+    async def cache_delete(self, key: str) -> None:
+        if self._redis is not None:
+            try:
+                await self._redis.delete(key)
+            except Exception:
+                pass
+        self._mem_cache.pop(key, None)
+
     async def check_voice_transcribe(self, user_id: str, ip: str) -> tuple[bool, int]:
         ok, retry = await self._hit_window(f"rl:vtx:u:{user_id}", limit=20, window_sec=60)
         if not ok:

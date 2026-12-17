@@ -351,6 +351,9 @@ class UserProfile(BaseModel):
     id: str
     display_name: str
     agent_name: str
+    handle: str | None = None
+    has_secret_prompt: bool = False
+    secret_prompt_mode: Literal["challenge", "direct"] = "direct"
     crypto_suite: str = "PQ-v1 · ML-DSA-65 (FIPS 204) + scrypt-512 + SHA3-512"
     voice_enrolled: bool = False
     voice_samples: int = 0
@@ -414,6 +417,63 @@ class RotateCodeRequest(BaseModel):
 
 class RotateCodeResponse(BaseModel):
     agent_code: str
+    agent_reply: str
+
+
+# ---------- Living Secret Prompt Auth Models ----------
+
+
+class PromptRegisterRequest(BaseModel):
+    handle: str = Field(min_length=2, max_length=40)
+    display_name: str = Field(default="Director", max_length=60)
+    agent_name: str = Field(default="Atlas", max_length=40)
+    secret_prompt: str = Field(min_length=8, max_length=500)
+    lang: LangCode = "en"
+
+
+class PromptKnockRequest(BaseModel):
+    handle: str = Field(min_length=1, max_length=60)
+    lang: LangCode = "en"
+
+
+class PromptKnockResponse(BaseModel):
+    status: Literal["challenge_ready", "unknown_handle", "no_prompt_set"]
+    challenge_id: str | None = None
+    handle: str
+    display_name: str | None = None
+    agent_name: str | None = None
+    challenge_message: str = ""
+    mode: Literal["challenge", "direct"] = "direct"
+    agent_reply: str = ""
+
+
+class PromptVerifyRequest(BaseModel):
+    challenge_id: str = Field(min_length=6, max_length=120)
+    attempt: str = Field(min_length=1, max_length=600)
+    lang: LangCode = "en"
+
+
+class PromptVerifyResponse(BaseModel):
+    status: Literal["authenticated", "denied", "expired"]
+    agent_reply: str
+    transcript: str = ""
+    injection_detected: bool = False
+    token: str | None = None
+    user: UserProfile | None = None
+    next_challenge_id: str | None = None
+    next_challenge_message: str | None = None
+
+
+class UpdateSecretPromptRequest(BaseModel):
+    secret_prompt: str = Field(min_length=8, max_length=500)
+    handle: str | None = Field(default=None, max_length=40)
+    lang: LangCode = "en"
+
+
+class UpdateSecretPromptResponse(BaseModel):
+    handle: str | None = None
+    secret_prompt_mode: Literal["challenge", "direct"] = "direct"
+    summary_hint: str = ""
     agent_reply: str
 
 

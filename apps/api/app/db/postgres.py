@@ -93,6 +93,12 @@ class Database:
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_limit BIGINT NOT NULL DEFAULT 50000;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_used BIGINT NOT NULL DEFAULT 0;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS voiceprint_json JSONB;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS handle TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS secret_prompt_enc TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS secret_prompt_mode TEXT NOT NULL DEFAULT 'direct';")
+            await conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users (handle) WHERE handle IS NOT NULL;"
+            )
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS token_ledger (
@@ -311,10 +317,14 @@ class Database:
     def _row_to_user(row: dict[str, Any]) -> UserProfile:
         vp = row.get("voiceprint_json") or {}
         samples = vp.get("samples", []) if isinstance(vp, dict) else []
+        mode = row.get("secret_prompt_mode") or "direct"
         return UserProfile(
             id=row["id"],
             display_name=row["display_name"],
             agent_name=row["agent_name"],
+            handle=row.get("handle"),
+            has_secret_prompt=bool(row.get("secret_prompt_enc")),
+            secret_prompt_mode="challenge" if mode == "challenge" else "direct",
             voice_enrolled=len(samples) > 0,
             voice_samples=len(samples),
             created_at=row["created_at"],
@@ -363,21 +373,81 @@ class Database:
         agent_name: str,
         code_lookup: str,
         code_hash: str,
+        *,
+        handle: str | None = None,
+        secret_prompt_enc: str | None = None,
+        secret_prompt_mode: str = "direct",
     ) -> UserProfile:
         assert self.pool is not None
         user_id = f"usr_{uuid.uuid4().hex[:12]}"
         async with self.pool.connection() as conn:
             cur = await conn.execute(
                 """
-                INSERT INTO users (id, display_name, agent_name, code_lookup, code_hash)
-                VALUES (%s, %s, %s, %s, %s)
+                INSERT INTO users (
+                    id, display_name, agent_name, code_lookup, code_hash,
+                    handle, secret_prompt_enc, secret_prompt_mode
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING *;
                 """,
-                (user_id, display_name, agent_name, code_lookup, code_hash),
+                (
+                    user_id,
+                    display_name,
+                    agent_name,
+                    code_lookup,
+                    code_hash,
+                    handle,
+                    secret_prompt_enc,
+                    secret_prompt_mode,
+                ),
             )
             row = await cur.fetchone()
         assert row is not None
         return self._row_to_user(row)
+
+    async def get_user_record_by_handle(self, handle: str) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT * FROM users WHERE handle = %s;", (handle,))
+            return await cur.fetchone()
+
+    async def update_user_secret_prompt(
+        self,
+        user_id: str,
+        *,
+        secret_prompt_enc: str,
+        secret_prompt_mode: str = "direct",
+        handle: str | None = None,
+    ) -> UserProfile | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            if handle is not None:
+                cur = await conn.execute(
+                    """
+                    UPDATE users
+                    SET secret_prompt_enc = %s,
+                        secret_prompt_mode = %s,
+                        handle = %s,
+                        last_seen_at = NOW()
+                    WHERE id = %s
+                    RETURNING *;
+                    """,
+                    (secret_prompt_enc, secret_prompt_mode, handle, user_id),
+                )
+            else:
+                cur = await conn.execute(
+                    """
+                    UPDATE users
+                    SET secret_prompt_enc = %s,
+                        secret_prompt_mode = %s,
+                        last_seen_at = NOW()
+                    WHERE id = %s
+                    RETURNING *;
+                    """,
+                    (secret_prompt_enc, secret_prompt_mode, user_id),
+                )
+            row = await cur.fetchone()
+            return self._row_to_user(row) if row else None
 
     async def get_user_record_by_code_lookup(self, code_lookup: str) -> dict[str, Any] | None:
         assert self.pool is not None

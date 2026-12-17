@@ -15,10 +15,18 @@ from openai import AsyncOpenAI
 from sse_starlette.sse import EventSourceResponse
 
 from app.agent.graph import build_agent_graph, resolve_lang, synthesize_mission_dossier
+from app.auth.living_prompt import (
+    classify_secret_prompt,
+    extract_voice_prompt_setup,
+    generate_gate_challenge,
+    judge_secret_prompt_attempt,
+)
 from app.auth.rate_limit_cache import guard_cache, sha3_key
 from app.auth.security import (
     PQ_SUITE_LABEL,
     code_lookup_digest,
+    decrypt_secret_prompt,
+    encrypt_secret_prompt,
     generate_agent_code,
     generate_ml_dsa_keypair,
     handshake_limiter,
@@ -28,6 +36,7 @@ from app.auth.security import (
     legacy_code_lookup_digest,
     mint_session_token,
     normalize_agent_code,
+    normalize_handle,
     sign_session_pq,
     verify_agent_code,
     verify_session_pq,
@@ -77,6 +86,11 @@ from app.schemas.models import (
     HandshakeResponse,
     HealthResponse,
     PaymentOrderSummary,
+    PromptKnockRequest,
+    PromptKnockResponse,
+    PromptRegisterRequest,
+    PromptVerifyRequest,
+    PromptVerifyResponse,
     PushStatusResponse,
     PushSubscribeRequest,
     PushTestResponse,
@@ -89,6 +103,8 @@ from app.schemas.models import (
     UpdateAutonomyRequest,
     UpdateCalendarEventRequest,
     UpdateCalendarPrefsRequest,
+    UpdateSecretPromptRequest,
+    UpdateSecretPromptResponse,
     UserDecisionRequest,
     UserProfile,
     VoiceEnrollResponse,
@@ -171,10 +187,14 @@ async def get_current_user(request: Request) -> UserProfile:
 
     vp = row.get("voiceprint_json") or {}
     vp_samples = vp.get("samples", []) if isinstance(vp, dict) else []
+    mode = row.get("secret_prompt_mode") or "direct"
     return UserProfile(
         id=row["id"],
         display_name=row["display_name"],
         agent_name=row["agent_name"],
+        handle=row.get("handle"),
+        has_secret_prompt=bool(row.get("secret_prompt_enc")),
+        secret_prompt_mode="challenge" if mode == "challenge" else "direct",
         crypto_suite=PQ_SUITE_LABEL,
         voice_enrolled=len(vp_samples) > 0,
         voice_samples=len(vp_samples),
@@ -781,6 +801,495 @@ async def auth_clear_voiceprint(
             "ხმის ანაბეჭდი გასუფთავდა — შემდეგ ხმოვან შესვლაზე თავიდან ჩავიწერ."
             if is_ka
             else "Voiceprint cleared — I will enroll your voice fresh on your next voice login."
+        ),
+    )
+
+
+# ---------- Living Secret Prompt Auth (Teach Your Agent Your Own Custom AI Lock!) ----------
+
+
+async def _find_user_by_handle_flexible(raw_handle: str) -> tuple[dict[str, Any] | None, str]:
+    norm = normalize_handle(raw_handle)
+    if len(norm) < 2:
+        return None, norm
+    candidates = [norm]
+    if any("\u10d0" <= ch <= "\u10fa" for ch in norm):
+        candidates.append(normalize_handle(_translit_ka_to_latin(norm)))
+    if any("a" <= ch <= "z" for ch in norm):
+        ka = normalize_handle(_translit_latin_to_ka(norm))
+        candidates.append(ka)
+        if "თ" in ka:
+            candidates.append(ka.replace("თ", "ტ"))
+        if "კ" in ka:
+            candidates.append(ka.replace("კ", "ქ"))
+    seen: set[str] = set()
+    for c in candidates:
+        if len(c) < 2 or c in seen:
+            continue
+        seen.add(c)
+        rec = await db.get_user_record_by_handle(c)
+        if rec:
+            return rec, c
+    return None, norm
+
+
+async def _issue_prompt_challenge(record: dict[str, Any], lang: str) -> tuple[str, str, str]:
+    """Generate a fresh server-side challenge and store it in Redis (TTL 5 min)."""
+    secret_prompt = decrypt_secret_prompt(str(record["secret_prompt_enc"]))
+    mode = str(record.get("secret_prompt_mode") or "direct")
+    chal = await generate_gate_challenge(
+        secret_prompt=secret_prompt,
+        mode=mode,
+        display_name=record["display_name"],
+        agent_name=record["agent_name"],
+        lang=lang,
+    )
+    challenge_id = f"chal_{uuid.uuid4().hex[:16]}"
+    await guard_cache.cache_set(
+        f"pchal:{challenge_id}",
+        {
+            "user_id": record["id"],
+            "handle": record["handle"],
+            "display_name": record["display_name"],
+            "agent_name": record["agent_name"],
+            "mode": mode,
+            "challenge_message": chal.challenge_message,
+            "server_expected_notes": chal.server_expected_notes,
+            "attempts": 0,
+        },
+        ttl_sec=300,
+    )
+    return challenge_id, chal.challenge_message, mode
+
+
+@app.post("/api/auth/prompt/register", response_model=AwakenAgentResponse)
+async def auth_prompt_register(
+    payload: PromptRegisterRequest,
+    request: Request,
+) -> AwakenAgentResponse:
+    """Create a private agent protected by the user's own custom Living Secret Prompt."""
+    lang = _req_lang(request, payload.lang, payload.secret_prompt)
+    is_ka = lang == "ka"
+    ip = _client_ip(request)
+    allowed, retry_after = await guard_cache.check_voice_awaken(ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"ძალიან ბევრი ახალი აგენტი შეიქმნა — სცადე {retry_after} წამში."
+                if is_ka
+                else f"Too many accounts created — try again in {retry_after}s."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    handle = normalize_handle(payload.handle)
+    if len(handle) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="სახელი/ჰენდლი მინიმუმ 2 სიმბოლო უნდა იყოს." if is_ka else "Handle must be at least 2 characters.",
+        )
+
+    if await db.get_user_record_by_handle(handle):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"@{handle} უკვე დაკავებულია — აირჩიე სხვა სახელი ან შედი ამ სახელით."
+                if is_ka
+                else f"@{handle} is already taken — pick another handle or knock to unlock it."
+            ),
+        )
+
+    rule_text = payload.secret_prompt.strip()
+    classification = await classify_secret_prompt(rule_text, lang)
+    if not classification.is_valid:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "საიდუმლო წესი ცოტა უფრო მკაფიო უნდა იყოს — მაგალითად, რა უნდა თქვა ან რაზე გიპასუხო."
+                if is_ka
+                else "Please make your secret lock rule a bit clearer (e.g. a secret greeting, personal fact, or riddle rule)."
+            ),
+        )
+
+    backup_code = generate_agent_code()
+    lookup = code_lookup_digest(backup_code)
+    display_name = payload.display_name.strip() or handle
+    agent_name = payload.agent_name.strip() or "Atlas"
+
+    user = await db.create_user(
+        display_name=display_name,
+        agent_name=agent_name,
+        code_lookup=lookup,
+        code_hash=hash_agent_code(backup_code),
+        handle=handle,
+        secret_prompt_enc=encrypt_secret_prompt(rule_text),
+        secret_prompt_mode=classification.mode,
+    )
+    raw_token = await _issue_pq_session(user.id)
+    await guard_cache.record_auth_success(ip)
+
+    return AwakenAgentResponse(
+        token=raw_token,
+        user=user,
+        agent_code=backup_code,
+        agent_reply=(
+            f"@{handle} მზადაა! {agent_name} დაიმახსოვრა შენი AI საიდუმლო წესი ({classification.summary_hint}). აწი მხოლოდ შენ შეგიძლია შეხვიდე."
+            if is_ka
+            else f"@{handle} is live! {agent_name} memorized your custom AI lock ({classification.summary_hint}). Only you can pass it."
+        ),
+        detected_language="ka" if is_ka else "en",
+    )
+
+
+@app.post("/api/auth/prompt/voice-register", response_model=AwakenAgentResponse)
+async def auth_prompt_voice_register(
+    request: Request,
+    audio: UploadFile = File(...),
+    lang: str | None = Form(default=None),
+) -> AwakenAgentResponse:
+    """Speak your name and your custom AI login rule to create your Living Secret Prompt agent with zero typing!"""
+    hint_lang = _req_lang(request, lang)
+    is_ka_hint = hint_lang == "ka"
+    ip = _client_ip(request)
+    allowed, retry_after = await guard_cache.check_voice_awaken(ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"ძალიან ბევრი მცდელობაა — სცადე {retry_after} წამში."
+                if is_ka_hint
+                else f"Too many attempts — try again in {retry_after}s."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    data = await audio.read()
+    if not data or len(data) < 400:
+        raise HTTPException(
+            status_code=400,
+            detail="ხმა ვერ ჩაიწერა — ისაუბრე 2-3 წამი." if is_ka_hint else "No audio captured — speak for 2–3 seconds.",
+        )
+    if len(data) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Voice clip too large (4MB max)")
+
+    transcript, detected_lang = await transcribe_audio_bilingual(
+        data,
+        audio.content_type or "audio/webm",
+        hint_lang=hint_lang,
+        context="auth",
+    )
+    resp_lang = "ka" if (detected_lang == "ka" or is_ka_hint) else "en"
+    is_ka = resp_lang == "ka"
+    if not transcript or len(transcript.strip()) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="ხმა მკაფიოდ ვერ გავიგე — თქვი შენი სახელი და შესვლის საიდუმლო წესი."
+            if is_ka
+            else "Couldn't hear clearly — say your name and your custom login rule.",
+        )
+
+    extracted = await extract_voice_prompt_setup(transcript, resp_lang)
+    rule_text = (extracted.secret_prompt or transcript).strip()
+    classification = await classify_secret_prompt(rule_text, resp_lang)
+    if not classification.is_valid:
+        raise HTTPException(
+            status_code=400,
+            detail="გთხოვ უფრო მკაფიოდ თქვა საიდუმლო წესი (მაგ. „შემომიშვი თუ ქართულად მოგესალმები და ყავას ვახსენებ“)."
+            if is_ka
+            else "Please state a clear custom login rule (e.g. 'only let me in if I greet you in Georgian and mention coffee').",
+        )
+
+    display_name = (extracted.display_name or "").strip()[:60] or ("დირექტორი" if is_ka else "Director")
+    agent_name = (extracted.agent_name or "").strip()[:40] or "Atlas"
+    base_handle = normalize_handle(extracted.handle or display_name or "user")
+    if len(base_handle) < 2:
+        base_handle = f"agent-{uuid.uuid4().hex[:4]}"
+    handle = base_handle
+    if await db.get_user_record_by_handle(handle):
+        handle = f"{base_handle}-{uuid.uuid4().hex[:3]}"
+
+    backup_code = generate_agent_code()
+    lookup = code_lookup_digest(backup_code)
+    user = await db.create_user(
+        display_name=display_name,
+        agent_name=agent_name,
+        code_lookup=lookup,
+        code_hash=hash_agent_code(backup_code),
+        handle=handle,
+        secret_prompt_enc=encrypt_secret_prompt(rule_text),
+        secret_prompt_mode=classification.mode,
+    )
+    raw_token = await _issue_pq_session(user.id)
+    await guard_cache.record_auth_success(ip)
+
+    return AwakenAgentResponse(
+        token=raw_token,
+        user=user,
+        agent_code=backup_code,
+        transcript=transcript,
+        detected_language="ka" if is_ka else "en",
+        agent_reply=(
+            f"@{handle} შექმნილია! {agent_name} დაიმახსოვრა შენი საიდუმლო წესი ({classification.summary_hint})."
+            if is_ka
+            else f"@{handle} created! {agent_name} memorized your Living Secret Prompt ({classification.summary_hint})."
+        ),
+    )
+
+
+@app.post("/api/auth/prompt/knock", response_model=PromptKnockResponse)
+async def auth_prompt_knock(
+    payload: PromptKnockRequest,
+    request: Request,
+) -> PromptKnockResponse:
+    """Knock on your agent's door using your @handle — agent responds with a dynamic zero-leak challenge."""
+    lang = _req_lang(request, payload.lang, payload.handle)
+    is_ka = lang == "ka"
+    ip = _client_ip(request)
+    norm_h = normalize_handle(payload.handle)
+
+    allowed, retry_after = await guard_cache.check_prompt_knock(ip, norm_h or "anon")
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"ძალიან ბევრი მცდელობაა — სცადე {retry_after} წამში."
+                if is_ka
+                else f"Too many knocks — wait {retry_after}s."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    record, matched_handle = await _find_user_by_handle_flexible(payload.handle)
+    if not record:
+        return PromptKnockResponse(
+            status="unknown_handle",
+            handle=norm_h,
+            agent_reply=(
+                f"@{norm_h} ჯერ არ არსებობს. გინდა შევქმნათ ახალი აგენტი შენი AI საიდუმლო წესით?"
+                if is_ka
+                else f"@{norm_h} doesn't exist yet. Want to teach a brand-new agent your custom AI lock?"
+            ),
+        )
+
+    if not record.get("secret_prompt_enc"):
+        return PromptKnockResponse(
+            status="no_prompt_set",
+            handle=matched_handle,
+            display_name=record["display_name"],
+            agent_name=record["agent_name"],
+            agent_reply=(
+                "ამ ანგარიშზე AI საიდუმლო წესი ჯერ არ არის დაყენებული — შედი სარეზერვო კოდით და დააყენე მენიუდან."
+                if is_ka
+                else "This account hasn't set a Living Secret Prompt yet — unlock with your backup key and set one in the menu."
+            ),
+        )
+
+    challenge_id, challenge_msg, mode = await _issue_prompt_challenge(record, lang)
+    return PromptKnockResponse(
+        status="challenge_ready",
+        challenge_id=challenge_id,
+        handle=matched_handle,
+        display_name=record["display_name"],
+        agent_name=record["agent_name"],
+        challenge_message=challenge_msg,
+        mode="challenge" if mode == "challenge" else "direct",
+        agent_reply=challenge_msg,
+    )
+
+
+async def _evaluate_prompt_attempt(
+    challenge_id: str,
+    attempt_text: str,
+    ip: str,
+    lang: str,
+    transcript: str = "",
+) -> PromptVerifyResponse:
+    is_ka = lang == "ka"
+    chal_key = f"pchal:{challenge_id}"
+    chal_data = await guard_cache.cache_get(chal_key)
+    if not chal_data:
+        return PromptVerifyResponse(
+            status="expired",
+            transcript=transcript,
+            agent_reply=(
+                "გამოწვევის დრო ამოიწურა — დააკაკუნე თავიდან."
+                if is_ka
+                else "That challenge expired — knock again for a fresh one."
+            ),
+        )
+
+    handle = str(chal_data.get("handle") or "anon")
+    allowed, retry_after = await guard_cache.check_prompt_verify(ip, handle)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"ძალიან ბევრი მცდელობაა — სცადე {retry_after} წამში."
+                if is_ka
+                else f"Too many login attempts — wait {retry_after}s."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    record = await db.get_user_record_by_handle(handle)
+    if not record or not record.get("secret_prompt_enc"):
+        await guard_cache.cache_delete(chal_key)
+        return PromptVerifyResponse(
+            status="expired",
+            transcript=transcript,
+            agent_reply="Session challenge invalid — knock again.",
+        )
+
+    secret_prompt = decrypt_secret_prompt(str(record["secret_prompt_enc"]))
+    verdict = await judge_secret_prompt_attempt(
+        secret_prompt=secret_prompt,
+        challenge_message=str(chal_data.get("challenge_message") or ""),
+        server_expected_notes=str(chal_data.get("server_expected_notes") or ""),
+        user_attempt=attempt_text,
+        display_name=record["display_name"],
+        agent_name=record["agent_name"],
+        lang=lang,
+    )
+
+    # Always consume the single-use challenge to prevent replay attacks!
+    await guard_cache.cache_delete(chal_key)
+
+    if verdict.allow_login and not verdict.injection_detected:
+        await guard_cache.record_auth_success(ip)
+        raw_token = await _issue_pq_session(record["id"])
+        user = db._row_to_user(record)
+        return PromptVerifyResponse(
+            status="authenticated",
+            agent_reply=verdict.agent_reply,
+            transcript=transcript,
+            injection_detected=False,
+            token=raw_token,
+            user=user,
+        )
+
+    await guard_cache.record_auth_failure(ip)
+    # Issue a fresh challenge right away so the owner can retry cleanly without re-knocking
+    next_id, next_msg, _ = await _issue_prompt_challenge(record, lang)
+    return PromptVerifyResponse(
+        status="denied",
+        agent_reply=verdict.agent_reply,
+        transcript=transcript,
+        injection_detected=verdict.injection_detected,
+        next_challenge_id=next_id,
+        next_challenge_message=next_msg,
+    )
+
+
+@app.post("/api/auth/prompt/verify", response_model=PromptVerifyResponse)
+async def auth_prompt_verify(
+    payload: PromptVerifyRequest,
+    request: Request,
+) -> PromptVerifyResponse:
+    """Verify a typed answer against the owner's Living Secret Prompt."""
+    lang = _req_lang(request, payload.lang, payload.attempt)
+    return await _evaluate_prompt_attempt(
+        payload.challenge_id,
+        payload.attempt.strip(),
+        _client_ip(request),
+        lang,
+    )
+
+
+@app.post("/api/auth/prompt/verify-voice", response_model=PromptVerifyResponse)
+async def auth_prompt_verify_voice(
+    request: Request,
+    challenge_id: str = Form(...),
+    audio: UploadFile = File(...),
+    lang: str | None = Form(default=None),
+) -> PromptVerifyResponse:
+    """Verify a spoken answer (Georgian or English) against the owner's Living Secret Prompt."""
+    hint_lang = _req_lang(request, lang)
+    is_ka = hint_lang == "ka"
+    data = await audio.read()
+    if not data or len(data) < 350:
+        raise HTTPException(
+            status_code=400,
+            detail="ხმა ვერ ჩაიწერა — სცადე თავიდან." if is_ka else "No audio captured — try speaking again.",
+        )
+    if len(data) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Voice clip too large (4MB max)")
+
+    # Audio-hash cache avoids duplicate OpenAI transcription cost on double-taps
+    cache_key = f"pver:aud:{hint_lang}:{sha3_key(data)}"
+    cached = await guard_cache.cache_get(cache_key)
+    if cached is not None:
+        transcript = str(cached.get("text") or "")
+        detected = "ka" if cached.get("lang") == "ka" else "en"
+    else:
+        transcript, detected = await transcribe_audio_bilingual(
+            data,
+            audio.content_type or "audio/webm",
+            hint_lang=hint_lang,
+            context="auth",
+        )
+        await guard_cache.cache_set(cache_key, {"text": transcript, "lang": detected}, ttl_sec=300)
+
+    if not transcript.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="ხმა ვერ გავიგე — სცადე უფრო გარკვევით თქმა." if is_ka else "Couldn't hear clearly — try speaking again.",
+        )
+
+    eff_lang = "ka" if (detected == "ka" or is_ka) else "en"
+    return await _evaluate_prompt_attempt(
+        challenge_id,
+        transcript.strip(),
+        _client_ip(request),
+        eff_lang,
+        transcript=transcript.strip(),
+    )
+
+
+@app.patch("/api/auth/prompt", response_model=UpdateSecretPromptResponse)
+async def auth_update_secret_prompt(
+    payload: UpdateSecretPromptRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> UpdateSecretPromptResponse:
+    """Update (or set for the first time) your Living Secret Prompt & @handle while logged in."""
+    lang = _req_lang(request, payload.lang, payload.secret_prompt)
+    is_ka = lang == "ka"
+    rule_text = payload.secret_prompt.strip()
+    classification = await classify_secret_prompt(rule_text, lang)
+    if not classification.is_valid:
+        raise HTTPException(
+            status_code=400,
+            detail="საიდუმლო წესი ცოტა უფრო მკაფიო უნდა იყოს." if is_ka else "Please write a clearer custom login rule.",
+        )
+
+    next_handle: str | None = None
+    if payload.handle and payload.handle.strip():
+        next_handle = normalize_handle(payload.handle)
+        if len(next_handle) < 2:
+            raise HTTPException(status_code=400, detail="Handle must be at least 2 characters.")
+        existing = await db.get_user_record_by_handle(next_handle)
+        if existing and existing["id"] != user.id:
+            raise HTTPException(
+                status_code=409,
+                detail=f"@{next_handle} უკვე დაკავებულია." if is_ka else f"@{next_handle} is already taken.",
+            )
+
+    updated = await db.update_user_secret_prompt(
+        user.id,
+        secret_prompt_enc=encrypt_secret_prompt(rule_text),
+        secret_prompt_mode=classification.mode,
+        handle=next_handle,
+    )
+    final_handle = updated.handle if updated else user.handle
+    return UpdateSecretPromptResponse(
+        handle=final_handle,
+        secret_prompt_mode=classification.mode,
+        summary_hint=classification.summary_hint,
+        agent_reply=(
+            f"შენი AI საიდუმლო წესი განახლდა ({classification.summary_hint})!"
+            if is_ka
+            else f"Your Living Secret Prompt is updated ({classification.summary_hint})!"
         ),
     )
 

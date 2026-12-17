@@ -28,6 +28,9 @@ export type VoiceHandshakeResponse = components['schemas']['VoiceHandshakeRespon
 export type VoiceEnrollResponse = components['schemas']['VoiceEnrollResponse']
 export type AwakenAgentResponse = components['schemas']['AwakenAgentResponse']
 export type RotateCodeResponse = components['schemas']['RotateCodeResponse']
+export type PromptKnockResponse = components['schemas']['PromptKnockResponse']
+export type PromptVerifyResponse = components['schemas']['PromptVerifyResponse']
+export type UpdateSecretPromptResponse = components['schemas']['UpdateSecretPromptResponse']
 export type CalendarEvent = components['schemas']['CalendarEvent']
 export type CalendarPrefs = components['schemas']['CalendarPrefs']
 export type CalendarSnapshot = components['schemas']['CalendarSnapshotResponse']
@@ -139,6 +142,63 @@ export const api = {
   clearVoiceprint: () =>
     request<VoiceEnrollResponse>('/api/auth/voiceprint', {
       method: 'DELETE',
+    }),
+
+  // Living Secret Prompt Auth (Teach Your Agent How to Recognize You)
+  promptRegister: (payload: {
+    handle: string
+    display_name: string
+    agent_name: string
+    secret_prompt: string
+  }) =>
+    request<AwakenAgentResponse>('/api/auth/prompt/register', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, lang: getStoredLang() }),
+    }),
+
+  promptVoiceRegister: async (blob: Blob): Promise<AwakenAgentResponse> => {
+    const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm'
+    const form = new FormData()
+    form.append('audio', blob, `prompt-setup.${ext}`)
+    form.append('lang', getStoredLang())
+    return request<AwakenAgentResponse>('/api/auth/prompt/voice-register', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  promptKnock: (handle: string) =>
+    request<PromptKnockResponse>('/api/auth/prompt/knock', {
+      method: 'POST',
+      body: JSON.stringify({ handle, lang: getStoredLang() }),
+    }),
+
+  promptVerify: (challenge_id: string, attempt: string) =>
+    request<PromptVerifyResponse>('/api/auth/prompt/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challenge_id, attempt, lang: getStoredLang() }),
+    }),
+
+  promptVerifyVoice: async (challengeId: string, blob: Blob): Promise<PromptVerifyResponse> => {
+    const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm'
+    const form = new FormData()
+    form.append('challenge_id', challengeId)
+    form.append('audio', blob, `prompt-answer.${ext}`)
+    form.append('lang', getStoredLang())
+    return request<PromptVerifyResponse>('/api/auth/prompt/verify-voice', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  updateSecretPrompt: (secret_prompt: string, handle?: string) =>
+    request<UpdateSecretPromptResponse>('/api/auth/prompt', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        secret_prompt,
+        handle: handle || null,
+        lang: getStoredLang(),
+      }),
     }),
 
   awaken: (display_name: string, agent_name: string, custom_code?: string) =>

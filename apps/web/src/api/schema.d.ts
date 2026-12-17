@@ -103,6 +103,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/prompt/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Prompt Register
+         * @description Create a private agent protected by the user's own custom Living Secret Prompt.
+         */
+        post: operations["auth_prompt_register_api_auth_prompt_register_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/prompt/voice-register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Prompt Voice Register
+         * @description Speak your name and your custom AI login rule to create your Living Secret Prompt agent with zero typing!
+         */
+        post: operations["auth_prompt_voice_register_api_auth_prompt_voice_register_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/prompt/knock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Prompt Knock
+         * @description Knock on your agent's door using your @handle — agent responds with a dynamic zero-leak challenge.
+         */
+        post: operations["auth_prompt_knock_api_auth_prompt_knock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/prompt/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Prompt Verify
+         * @description Verify a typed answer against the owner's Living Secret Prompt.
+         */
+        post: operations["auth_prompt_verify_api_auth_prompt_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/prompt/verify-voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Auth Prompt Verify Voice
+         * @description Verify a spoken answer (Georgian or English) against the owner's Living Secret Prompt.
+         */
+        post: operations["auth_prompt_verify_voice_api_auth_prompt_verify_voice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Auth Update Secret Prompt
+         * @description Update (or set for the first time) your Living Secret Prompt & @handle while logged in.
+         */
+        patch: operations["auth_update_secret_prompt_api_auth_prompt_patch"];
+        trace?: never;
+    };
     "/api/auth/awaken": {
         parameters: {
             query?: never;
@@ -914,6 +1034,28 @@ export interface components {
             /** Lang */
             lang?: string | null;
         };
+        /** Body_auth_prompt_verify_voice_api_auth_prompt_verify_voice_post */
+        Body_auth_prompt_verify_voice_api_auth_prompt_verify_voice_post: {
+            /** Challenge Id */
+            challenge_id: string;
+            /**
+             * Audio
+             * Format: binary
+             */
+            audio: string;
+            /** Lang */
+            lang?: string | null;
+        };
+        /** Body_auth_prompt_voice_register_api_auth_prompt_voice_register_post */
+        Body_auth_prompt_voice_register_api_auth_prompt_voice_register_post: {
+            /**
+             * Audio
+             * Format: binary
+             */
+            audio: string;
+            /** Lang */
+            lang?: string | null;
+        };
         /** Body_auth_voice_awaken_api_auth_voice_awaken_post */
         Body_auth_voice_awaken_api_auth_voice_awaken_post: {
             /**
@@ -1575,6 +1717,112 @@ export interface components {
              */
             eta?: string | null;
         };
+        /** PromptKnockRequest */
+        PromptKnockRequest: {
+            /** Handle */
+            handle: string;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** PromptKnockResponse */
+        PromptKnockResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "challenge_ready" | "unknown_handle" | "no_prompt_set";
+            /** Challenge Id */
+            challenge_id?: string | null;
+            /** Handle */
+            handle: string;
+            /** Display Name */
+            display_name?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
+            /**
+             * Challenge Message
+             * @default
+             */
+            challenge_message: string;
+            /**
+             * Mode
+             * @default direct
+             * @enum {string}
+             */
+            mode: "challenge" | "direct";
+            /**
+             * Agent Reply
+             * @default
+             */
+            agent_reply: string;
+        };
+        /** PromptRegisterRequest */
+        PromptRegisterRequest: {
+            /** Handle */
+            handle: string;
+            /**
+             * Display Name
+             * @default Director
+             */
+            display_name: string;
+            /**
+             * Agent Name
+             * @default Atlas
+             */
+            agent_name: string;
+            /** Secret Prompt */
+            secret_prompt: string;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** PromptVerifyRequest */
+        PromptVerifyRequest: {
+            /** Challenge Id */
+            challenge_id: string;
+            /** Attempt */
+            attempt: string;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** PromptVerifyResponse */
+        PromptVerifyResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "authenticated" | "denied" | "expired";
+            /** Agent Reply */
+            agent_reply: string;
+            /**
+             * Transcript
+             * @default
+             */
+            transcript: string;
+            /**
+             * Injection Detected
+             * @default false
+             */
+            injection_detected: boolean;
+            /** Token */
+            token?: string | null;
+            user?: components["schemas"]["UserProfile"] | null;
+            /** Next Challenge Id */
+            next_challenge_id?: string | null;
+            /** Next Challenge Message */
+            next_challenge_message?: string | null;
+        };
         /** PushStatusResponse */
         PushStatusResponse: {
             /** Vapid Public Key */
@@ -1742,6 +1990,37 @@ export interface components {
             /** Agent Note */
             agent_note?: string | null;
         };
+        /** UpdateSecretPromptRequest */
+        UpdateSecretPromptRequest: {
+            /** Secret Prompt */
+            secret_prompt: string;
+            /** Handle */
+            handle?: string | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** UpdateSecretPromptResponse */
+        UpdateSecretPromptResponse: {
+            /** Handle */
+            handle?: string | null;
+            /**
+             * Secret Prompt Mode
+             * @default direct
+             * @enum {string}
+             */
+            secret_prompt_mode: "challenge" | "direct";
+            /**
+             * Summary Hint
+             * @default
+             */
+            summary_hint: string;
+            /** Agent Reply */
+            agent_reply: string;
+        };
         /** UserDecisionRequest */
         UserDecisionRequest: {
             /**
@@ -1768,6 +2047,19 @@ export interface components {
             display_name: string;
             /** Agent Name */
             agent_name: string;
+            /** Handle */
+            handle?: string | null;
+            /**
+             * Has Secret Prompt
+             * @default false
+             */
+            has_secret_prompt: boolean;
+            /**
+             * Secret Prompt Mode
+             * @default direct
+             * @enum {string}
+             */
+            secret_prompt_mode: "challenge" | "direct";
             /**
              * Crypto Suite
              * @default PQ-v1 · ML-DSA-65 (FIPS 204) + scrypt-512 + SHA3-512
@@ -2001,6 +2293,204 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoiceEnrollResponse"];
+                };
+            };
+        };
+    };
+    auth_prompt_register_api_auth_prompt_register_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptRegisterRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwakenAgentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_prompt_voice_register_api_auth_prompt_voice_register_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_auth_prompt_voice_register_api_auth_prompt_voice_register_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwakenAgentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_prompt_knock_api_auth_prompt_knock_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptKnockRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptKnockResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_prompt_verify_api_auth_prompt_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptVerifyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_prompt_verify_voice_api_auth_prompt_verify_voice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_auth_prompt_verify_voice_api_auth_prompt_verify_voice_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptVerifyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_update_secret_prompt_api_auth_prompt_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSecretPromptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateSecretPromptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

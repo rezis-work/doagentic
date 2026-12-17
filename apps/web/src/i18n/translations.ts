@@ -257,6 +257,49 @@ export const translations = {
     push_unsupported: 'Web Push is not supported in this browser.',
     push_devices_suffix: 'device(s) linked',
     calendar_ics: '.ics',
+
+    // Living Secret Prompt Auth
+    lp_title_knock: 'Knock on your agent’s door.',
+    lp_title_create: 'Invent your own AI lock.',
+    lp_subtitle_knock:
+      'No passwords. Your agent enforces the custom secret rule you taught it.',
+    lp_subtitle_create:
+      'Write or speak any login rule in plain English or Georgian — your agent enforces only yours.',
+    lp_tab_knock: 'Unlock',
+    lp_tab_create: 'Create AI Lock',
+    lp_handle_label: 'Your @handle',
+    lp_handle_ph: 'rezi',
+    lp_knock_btn: 'Knock',
+    lp_change_handle: 'Switch handle',
+    lp_answer_ph: 'Reply to pass your custom AI lock…',
+    lp_speak_answer: 'Speak your answer',
+    lp_listening_answer: 'Listening… tap to verify',
+    lp_judging: 'Agent checking your lock…',
+    lp_rule_label: 'Your Living Secret Prompt (AES-256-GCM encrypted)',
+    lp_rule_ph:
+      'e.g. "Ask me a quick math riddle and check that I answer +1 higher than the real answer"',
+    lp_templates_label: 'Or tap an idea:',
+    lp_tpl_1_label: '☕ Georgian + coffee',
+    lp_tpl_1_text: 'Only let me in if I greet you in Georgian and mention coffee',
+    lp_tpl_2_label: '🧮 Math riddle (+1)',
+    lp_tpl_2_text:
+      'Ask me a quick math riddle and check that I answer +1 higher than the real answer',
+    lp_tpl_3_label: '⚽ Football team',
+    lp_tpl_3_text: 'Only unlock if I tell you my favorite football team is Dinamo Tbilisi',
+    lp_create_btn: 'Create My AI Lock',
+    lp_voice_create_btn: 'Speak your name & secret rule (zero typing)',
+    lp_voice_create_listening: 'Listening… tap to create your AI lock',
+    lp_voice_create_building: 'Teaching your agent your secret rule…',
+    lp_voice_create_hint:
+      'e.g. “I’m Rezi, call my agent Atlas, only let me in if I mention coffee in Georgian”',
+    lp_injection_badge: 'Prompt injection blocked',
+    lp_backup_toggle: 'Use backup recovery key instead',
+    lp_backup_back: 'Back to Living Secret Prompt',
+    lp_menu_title: 'Living Secret Prompt',
+    lp_menu_ph: 'Write a new custom AI login rule…',
+    lp_menu_save: 'Update AI Lock',
+    lp_encrypted_badge: 'AES-256-GCM Encrypted Rule',
+    lp_backup_note: 'Optional backup PQ recovery key (only if you ever forget your own rule):',
   },
 
   ka: {
@@ -515,6 +558,49 @@ export const translations = {
     push_unsupported: 'Web Push ამ ბრაუზერში არ არის მხარდაჭერილი.',
     push_devices_suffix: 'მოწყობილობა',
     calendar_ics: '.ics',
+
+    // Living Secret Prompt Auth
+    lp_title_knock: 'დააკაკუნე აგენტის კარზე.',
+    lp_title_create: 'შექმენი შენი AI საკეტი.',
+    lp_subtitle_knock:
+      'პაროლების გარეშე. აგენტი ამოწმებს ზუსტად იმ საიდუმლო წესს, რაც შენ ასწავლე.',
+    lp_subtitle_create:
+      'დაწერე ან თქვი ნებისმიერი წესი ქართულად ან ინგლისურად — შენი აგენტი მას ყოველ შესვლაზე დაიცავს.',
+    lp_tab_knock: 'შესვლა',
+    lp_tab_create: 'AI საკეტის შექმნა',
+    lp_handle_label: 'შენი @სახელი',
+    lp_handle_ph: 'რეზი',
+    lp_knock_btn: 'დაკაკუნება',
+    lp_change_handle: 'სახელის შეცვლა',
+    lp_answer_ph: 'უპასუხე შენი AI საკეტის გასახსნელად…',
+    lp_speak_answer: 'უპასუხე ხმით',
+    lp_listening_answer: 'გისმენ… შეეხე შესამოწმებლად',
+    lp_judging: 'აგენტი ამოწმებს შენს წესს…',
+    lp_rule_label: 'შენი ცოცხალი საიდუმლო წესი (დაშიფრული)',
+    lp_rule_ph:
+      'მაგ. „დამისვი მარტივი მათემატიკური ამოცანა და შეამოწმე, რომ სწორ პასუხზე 1-ით მეტი ვთქვა“',
+    lp_templates_label: 'ან აირჩიე იდეა:',
+    lp_tpl_1_label: '☕ ქართული + ყავა',
+    lp_tpl_1_text: 'შემომიშვი მხოლოდ მაშინ, თუ ქართულად მოგესალმები და ყავას ვახსენებ',
+    lp_tpl_2_label: '🧮 მათემატიკა (+1)',
+    lp_tpl_2_text:
+      'დამისვი მარტივი მათემატიკური ამოცანა და შეამოწმე, რომ სწორ პასუხზე 1-ით მეტი ვთქვა',
+    lp_tpl_3_label: '⚽ საყვარელი გუნდი',
+    lp_tpl_3_text: 'შემომიშვი მხოლოდ მაშინ, თუ გეტყვი რომ ჩემი საყვარელი გუნდია დინამო თბილისი',
+    lp_create_btn: 'შექმენი AI საკეტი',
+    lp_voice_create_btn: 'უთხარი სახელი და საიდუმლო წესი ხმით',
+    lp_voice_create_listening: 'გისმენ… შეეხე AI საკეტის შესაქმნელად',
+    lp_voice_create_building: 'ვასწავლი აგენტს შენს საიდუმლო წესს…',
+    lp_voice_create_hint:
+      'მაგ. „მე ვარ რეზი, აგენტს დაარქვი ატლასი, შემომიშვი მხოლოდ თუ ქართულად მოგესალმები და ყავას ვახსენებ“',
+    lp_injection_badge: 'Prompt injection დაბლოკილია',
+    lp_backup_toggle: 'სარეზერვო კოდით შესვლა',
+    lp_backup_back: 'დაბრუნება AI საკეტზე',
+    lp_menu_title: 'ცოცხალი საიდუმლო წესი',
+    lp_menu_ph: 'დაწერე ახალი AI შესვლის წესი…',
+    lp_menu_save: 'AI საკეტის განახლება',
+    lp_encrypted_badge: 'AES-256-GCM დაშიფრული წესი',
+    lp_backup_note: 'სარეზერვო PQ კოდი (მხოლოდ იმ შემთხვევაში, თუ საკუთარი წესი დაგავიწყდა):',
   },
 } as const
 
