@@ -59,6 +59,7 @@ class BogPaymentClient:
         callback_url: str,
         success_url: str,
         fail_url: str,
+        lang: str = "en",
     ) -> tuple[str, str]:
         token = await self.get_access_token()
         payload = {
@@ -87,7 +88,7 @@ class BogPaymentClient:
                 headers={
                     "Authorization": f"Bearer {token}",
                     "Content-Type": "application/json",
-                    "Accept-Language": "en",
+                    "Accept-Language": "ka" if lang == "ka" else "en",
                 },
                 json=payload,
             )

@@ -32,6 +32,8 @@ LEAD_IN_PATTERNS = (
     re.compile(r"^(?:log\s*me\s*in(?:\s+with)?\s*[:,\s]*)", re.I),
     re.compile(r"^(?:open\s+(?:my\s+)?stage(?:\s+with)?\s*[:,\s]*)", re.I),
     re.compile(r"^(?:(?:my\s+)?(?:agent\s+|secret\s+)?(?:pass)?code(?:\s+is)?\s*[:,\s]*)", re.I),
+    re.compile(r"^(?:გამარჯობა|სალამი|ჰეი\s+აგენტო)[,\s]+", re.I),
+    re.compile(r"^(?:ჩემი\s+)?(?:საიდუმლო\s+)?კოდი(?:ა|\s+არის)?\s*[:,\s]*", re.I),
 )
 
 

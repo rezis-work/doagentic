@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Any, Literal, TypedDict
 
 import tiktoken
@@ -111,6 +112,7 @@ class MissionStepOutcome(BaseModel):
 class AgentState(TypedDict, total=False):
     user_id: str
     goal_id: str
+    lang: Literal["en", "ka"]
     raw_intent: str
     autonomy: AutonomyLevel
     attachments: list[dict[str, Any]]
@@ -138,6 +140,30 @@ class AgentState(TypedDict, total=False):
     iteration: int
 
 
+GEORGIAN_CHAR_RE = re.compile(r"[\u10A0-\u10FF]")
+
+
+def resolve_lang(requested_lang: str | None, text: str = "") -> Literal["en", "ka"]:
+    """Use Georgian if UI is set to 'ka' OR the user writes in Georgian script."""
+    if requested_lang == "ka" or GEORGIAN_CHAR_RE.search(text or ""):
+        return "ka"
+    return "en"
+
+
+def _lang_rule(lang: Literal["en", "ka"]) -> str:
+    if lang == "ka":
+        return (
+            " LANGUAGE REQUIREMENT: Write ALL user-facing text (titles, headlines, agent_note, option titles/subtitles/pros/tradeoffs, "
+            "drafts, plan steps, steering_chips, tone_chips, action button labels, dossier sections, summaries, highlights, follow_ups, and learned memories) "
+            "in natural, modern, idiomatic Georgian (ქართული ენა). Keep JSON field keys, IDs, enum values, and URLs unchanged."
+        )
+    return ""
+
+
+def _t(lang: Literal["en", "ka"], en: str, ka: str) -> str:
+    return ka if lang == "ka" else en
+
+
 def _get_llm(temperature: float = 0.3) -> ChatOpenAI:
     settings = get_settings()
     return ChatOpenAI(
@@ -153,10 +179,15 @@ async def _invoke_metered(
     operation: str,
     runnable: Any,
     messages: list[Any],
+    lang: Literal["en", "ka"] = "en",
 ) -> Any:
-    """Execute an OpenAI call, record exact prompt+completion tokens, and stream SSE wallet update."""
+    """Execute an OpenAI call, injecting language rules cleanly, metering exact tokens, and streaming SSE wallet update."""
+    patched = list(messages)
+    rule = _lang_rule(lang)
+    if rule and patched and isinstance(patched[0], SystemMessage):
+        patched[0] = SystemMessage(content=str(patched[0].content) + rule)
     cb = UsageMetadataCallbackHandler()
-    result = await runnable.ainvoke(messages, config={"callbacks": [cb]})
+    result = await runnable.ainvoke(patched, config={"callbacks": [cb]})
     prompt_tokens = 0
     completion_tokens = 0
     for meta in cb.usage_metadata.values():
@@ -324,6 +355,7 @@ async def _learn_preference(
     raw_intent: str,
     card_shown: dict[str, Any] | None,
     decision: dict[str, Any],
+    lang: Literal["en", "ka"] = "en",
 ) -> None:
     try:
         llm = _get_llm(temperature=0.1)
@@ -348,6 +380,7 @@ async def _learn_preference(
                     )
                 ),
             ],
+            lang=lang,
         )
         if learned.should_remember and learned.memory_text.strip():
             emb = await _embed_metered(user_id, goal_id, "embed_memory", learned.memory_text)
@@ -359,7 +392,12 @@ async def _learn_preference(
                 source_goal_id=goal_id,
             )
             await event_bus.publish(user_id, "memory.learned", mem.model_dump(mode="json"))
-            await _emit_step(user_id, goal_id, f"Learned preference: {mem.content}", "memory")
+            await _emit_step(
+                user_id,
+                goal_id,
+                _t(lang, f"Learned preference: {mem.content}", f"დამახსოვრებული პრეფერენცია: {mem.content}"),
+                "memory",
+            )
     except Exception:
         pass
 
@@ -368,11 +406,17 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
     async def recall_memory(state: AgentState) -> dict[str, Any]:
         user_id = state["user_id"]
         goal_id = state["goal_id"]
+        lang = resolve_lang(state.get("lang"), state.get("raw_intent", ""))
         # If launched directly into a single mission step, jump straight there
         if state.get("active_mission_step_id") and state.get("mission"):
-            return {"next_route": "execute_mission_step"}
+            return {"lang": lang, "next_route": "execute_mission_step"}
 
-        await _emit_step(user_id, goal_id, "Checking semantic memory & past preferences...", "memory")
+        await _emit_step(
+            user_id,
+            goal_id,
+            _t(lang, "Checking semantic memory & past preferences...", "ვამოწმებ მეხსიერებას და შენს პრეფერენციებს..."),
+            "memory",
+        )
 
         recalled: list[str] = []
         try:
@@ -384,13 +428,18 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
                 await _emit_step(
                     user_id,
                     goal_id,
-                    f"Recalled {len(recalled)} preference(s) from memory",
+                    _t(
+                        lang,
+                        f"Recalled {len(recalled)} preference(s) from memory",
+                        f"მეხსიერებიდან მოვიძიე {len(recalled)} პრეფერენცია",
+                    ),
                     "memory",
                 )
         except Exception:
             recalled = []
 
         return {
+            "lang": lang,
             "recalled_memories": recalled,
             "research_notes": state.get("research_notes", []),
             "sources": state.get("sources", []),
@@ -402,6 +451,7 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
     async def triage_and_research(state: AgentState) -> dict[str, Any]:
         user_id = state["user_id"]
         goal_id = state["goal_id"]
+        lang = resolve_lang(state.get("lang"), state.get("raw_intent", ""))
         raw_intent = state["raw_intent"]
         autonomy = state["autonomy"]
         recalled = state.get("recalled_memories", [])
@@ -411,7 +461,9 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
         await _emit_step(
             user_id,
             goal_id,
-            "Adapting plan to your steer..." if steer_history else "Analyzing intent & planning prep work...",
+            _t(lang, "Adapting plan to your steer...", "ვაზუსტებ გეგმას შენი მითითებით...")
+            if steer_history
+            else _t(lang, "Analyzing intent & planning prep work...", "ვაანალიზებ მიზანს და ვამზადებ ნაბიჯებს..."),
             "info",
         )
 
@@ -469,6 +521,7 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
                 ),
                 HumanMessage(content=human_content),
             ],
+            lang=lang,
         )
 
         await db.update_goal(goal_id, title=triage.title)
@@ -479,20 +532,34 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
 
         url_results = await fetch_urls_from_text(raw_intent)
         if url_results:
-            await _emit_step(user_id, goal_id, f"Reading {len(url_results)} link(s) from your drop...", "search")
+            await _emit_step(
+                user_id,
+                goal_id,
+                _t(lang, f"Reading {len(url_results)} link(s) from your drop...", f"ვკითხულობ {len(url_results)} ბმულს..."),
+                "search",
+            )
             for u in url_results:
                 research_notes.append(f"[URL: {u['url']}] {u['snippet']}")
                 sources.append({"label": u["title"][:60], "url": u["url"]})
 
         if triage.needs_web_search and triage.search_queries:
             for query in triage.search_queries[:2]:
-                await _emit_step(user_id, goal_id, f"Searching live web: \"{query}\"", "search")
+                await _emit_step(
+                    user_id,
+                    goal_id,
+                    _t(lang, f"Searching live web: \"{query}\"", f"ვეძებ ინტერნეტში: \"{query}\""),
+                    "search",
+                )
                 results, provider = await web_search(query, max_results=5)
                 if results:
                     await _emit_step(
                         user_id,
                         goal_id,
-                        f"Found {len(results)} live source(s) via {provider}",
+                        _t(
+                            lang,
+                            f"Found {len(results)} live source(s) via {provider}",
+                            f"ვიპოვე {len(results)} ცოცხალი წყარო ({provider})",
+                        ),
                         "search",
                     )
                 for r in results:
@@ -542,8 +609,14 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
     async def compose_surface(state: AgentState) -> dict[str, Any]:
         user_id = state["user_id"]
         goal_id = state["goal_id"]
+        lang = resolve_lang(state.get("lang"), state.get("raw_intent", ""))
         card_type = state.get("card_type", "choice")
-        await _emit_step(user_id, goal_id, f"Composing interactive {card_type} card...", "card")
+        await _emit_step(
+            user_id,
+            goal_id,
+            _t(lang, f"Composing interactive {card_type} card...", "ვამზადებ ინტერაქტიულ ბარათს..."),
+            "card",
+        )
 
         schema_map = {
             "choice": ChoiceCardPayload,
@@ -582,6 +655,7 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
                 ),
                 HumanMessage(content=context_blob),
             ],
+            lang=lang,
         )
 
         if isinstance(card_obj, ChoiceCardPayload):
@@ -597,7 +671,11 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
         act = await db.add_activity(
             user_id,
             goal_id,
-            f"Ready for your call: {card_dict.get('headline', state.get('title', ''))}",
+            _t(
+                lang,
+                f"Ready for your call: {card_dict.get('headline', state.get('title', ''))}",
+                f"მზადაა შენი გადაწყვეტილებისთვის: {card_dict.get('headline', state.get('title', ''))}",
+            ),
             "card",
         )
         await event_bus.publish(user_id, "agent.step", act.model_dump(mode="json"))
@@ -610,6 +688,7 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
         """Turn a greenlit PlanCard into a Living Mission that executes Agent steps for real."""
         user_id = state["user_id"]
         goal_id = state["goal_id"]
+        lang = resolve_lang(state.get("lang"), state.get("raw_intent", ""))
         card = state.get("current_card") or {}
         decision = state.get("last_decision") or {}
         enabled_ids = set(decision.get("enabled_step_ids") or [])
@@ -663,6 +742,7 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
                             )
                         ),
                     ],
+                    lang=lang,
                 )
                 by_id = {item.step_id: normalize_actions(item.actions) for item in prep_batch.items}
                 for idx, step in enumerate(mission_steps):
@@ -717,6 +797,7 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
         """Actually executes an Agent step inside a Living Mission using live web search."""
         user_id = state["user_id"]
         goal_id = state["goal_id"]
+        lang = resolve_lang(state.get("lang"), state.get("raw_intent", ""))
         mission = MissionState.model_validate(state["mission"])
         step_id = state.get("active_mission_step_id")
         step_idx = next((i for i, s in enumerate(mission.steps) if s.id == step_id), -1)
@@ -810,6 +891,7 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
                         )
                     ),
                 ],
+                lang=lang,
             )
             choice_card = _sanitize_choice_card(choice_card)
             card_dict = choice_card.model_dump()
@@ -869,6 +951,7 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
                     )
                 ),
             ],
+            lang=lang,
         )
 
         # Ensure at least one real clickable action from search results or maps
@@ -947,11 +1030,12 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
 
         user_id = state["user_id"]
         goal_id = state["goal_id"]
+        lang = resolve_lang(state.get("lang"), state.get("raw_intent", ""))
         action = decision.get("action", "approve")
         card = state.get("current_card") or {}
         in_mission = bool(state.get("mission") and state.get("active_mission_step_id"))
 
-        await _learn_preference(user_id, goal_id, state["raw_intent"], card, decision)
+        await _learn_preference(user_id, goal_id, state["raw_intent"], card, decision, lang=lang)
 
         if action == "defer":
             if in_mission:
@@ -1130,7 +1214,13 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
     async def finalize_outcome(state: AgentState) -> dict[str, Any]:
         user_id = state["user_id"]
         goal_id = state["goal_id"]
-        await _emit_step(user_id, goal_id, "Packaging Outcome Dossier with real action links...", "info")
+        lang = resolve_lang(state.get("lang"), state.get("raw_intent", ""))
+        await _emit_step(
+            user_id,
+            goal_id,
+            _t(lang, "Packaging Outcome Dossier with real action links...", "ვამზადებ შედეგის დოსიეს და ბმულებს..."),
+            "info",
+        )
 
         llm = _get_llm(temperature=0.25)
         artifact: FinalArtifact = await _invoke_metered(
@@ -1163,6 +1253,7 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
                     )
                 ),
             ],
+            lang=lang,
         )
 
         artifact = _ensure_fallback_actions(
@@ -1270,12 +1361,22 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
     return builder.compile(checkpointer=checkpointer)
 
 
-async def synthesize_mission_dossier(user_id: str, goal: GoalResponse) -> GoalResponse:
+async def synthesize_mission_dossier(
+    user_id: str,
+    goal: GoalResponse,
+    lang: Literal["en", "ka"] = "en",
+) -> GoalResponse:
     """Wrap up an Active Mission into a full, structured Outcome Dossier with all real links."""
     mission = goal.mission
     assert mission is not None
+    effective_lang = resolve_lang(lang, goal.raw_intent)
 
-    await _emit_step(user_id, goal.id, "Synthesizing full Mission Dossier & action links...", "info")
+    await _emit_step(
+        user_id,
+        goal.id,
+        _t(effective_lang, "Synthesizing full Mission Dossier & action links...", "ვადგენ მისიის სრულ დოსიეს..."),
+        "info",
+    )
 
     # Collect all verified actions already gathered across steps
     existing_actions: list[ActionButton] = []
@@ -1307,6 +1408,7 @@ async def synthesize_mission_dossier(user_id: str, goal: GoalResponse) -> GoalRe
                 )
             ),
         ],
+        lang=effective_lang,
     )
 
     merged_actions = normalize_actions([*artifact.actions, *existing_actions])

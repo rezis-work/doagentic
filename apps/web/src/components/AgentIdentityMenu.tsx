@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check, Copy, KeyRound, LogOut, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import { api, type UserProfile } from '../api/client'
+import { useI18n } from '../i18n/LanguageContext'
 
 interface AgentIdentityMenuProps {
   user: UserProfile
@@ -9,6 +10,7 @@ interface AgentIdentityMenuProps {
 }
 
 export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [customCode, setCustomCode] = useState('')
   const [updating, setUpdating] = useState(false)
@@ -52,9 +54,11 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
         className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#13151B] px-3 py-1.5 text-xs font-medium text-[#F4F2EC] transition hover:border-amber-300/35"
       >
         <Sparkles className="h-3 w-3 text-amber-300" />
-        <span>{user.agent_name}</span>
-        <span className="text-zinc-600">·</span>
-        <span className="text-zinc-300">{user.display_name}</span>
+        <span className="max-w-[90px] truncate">{user.agent_name}</span>
+        <span className="hidden text-zinc-600 sm:inline">·</span>
+        <span className="hidden max-w-[90px] truncate text-zinc-300 sm:inline">
+          {user.display_name}
+        </span>
       </button>
 
       <AnimatePresence>
@@ -69,7 +73,7 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
             >
               <div className="flex items-center justify-between">
                 <p className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-                  Private Agent Session
+                  {t('private_session')}
                 </p>
                 <span
                   title={user.crypto_suite || 'Post-Quantum Verified'}
@@ -81,16 +85,15 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
               </div>
 
               <p className="mt-1.5 text-xs text-zinc-300">
-                <strong className="text-[#F4F2EC]">{user.agent_name}</strong> is serving{' '}
-                <strong className="text-amber-200">{user.display_name}</strong> with isolated
-                missions & <span className="font-mono text-violet-300">pgvector</span> memory.
+                <strong className="text-[#F4F2EC]">{user.agent_name}</strong> {t('serving_text')}{' '}
+                <strong className="text-amber-200">{user.display_name}</strong>{' '}
+                {t('isolated_memory')}
               </p>
 
-              {/* Update Your Own Secret Code */}
               <div className="mt-3.5 rounded-xl border border-white/[0.08] bg-[#0D0F15] p-3">
                 <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
                   <KeyRound className="h-3 w-3 text-amber-300" />
-                  Update Secret Code
+                  {t('update_secret_code')}
                 </p>
 
                 <div className="mt-2 flex items-center gap-1.5">
@@ -101,7 +104,7 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && customCode.trim()) void updateCode(true)
                     }}
-                    placeholder="Type your own code (6+ chars)..."
+                    placeholder={t('update_code_ph')}
                     className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#141720] px-2.5 py-1.5 text-xs text-[#F4F2EC] placeholder:text-zinc-600 focus:border-amber-300/45 focus:outline-none"
                   />
                   <button
@@ -110,7 +113,7 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
                     onClick={() => void updateCode(true)}
                     className="shrink-0 rounded-lg bg-amber-300 px-2.5 py-1.5 text-[11px] font-semibold text-[#0B0C0F] transition hover:bg-amber-200 disabled:opacity-40"
                   >
-                    Save
+                    {t('save')}
                   </button>
                 </div>
 
@@ -121,7 +124,7 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
                   className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:border-amber-300/35 hover:text-amber-100 disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3 w-3 ${updating ? 'animate-spin text-amber-300' : ''}`} />
-                  <span>Or mint a random PQ code</span>
+                  <span>{t('mint_random_pq')}</span>
                 </button>
 
                 {errorMsg && <p className="mt-2 text-[11px] text-rose-300">{errorMsg}</p>}
@@ -129,7 +132,7 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
                 {savedCode && (
                   <div className="mt-2.5 rounded-lg border border-emerald-400/25 bg-emerald-400/[0.06] p-2.5">
                     <p className="font-mono text-[9px] uppercase text-emerald-300">
-                      Updated (scrypt-512 + SHA3-512)
+                      {t('updated_pq_label')}
                     </p>
                     <div className="mt-1 flex items-center justify-between gap-2">
                       <code className="truncate font-mono text-xs text-amber-200 select-all">
@@ -161,7 +164,7 @@ export function AgentIdentityMenu({ user, onLock }: AgentIdentityMenuProps) {
                   className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-rose-300 transition hover:bg-rose-500/10"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  <span>Log out & Lock Stage</span>
+                  <span>{t('logout_lock')}</span>
                 </button>
               </div>
             </motion.div>

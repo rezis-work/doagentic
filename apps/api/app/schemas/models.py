@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 AutonomyLevel = Literal["watch", "prep", "handle"]
 GoalStatus = Literal["working", "needs_call", "mission", "handled", "deferred"]
+LangCode = Literal["en", "ka"]
 
 
 # ---------- Executable Smart Action Buttons ----------
@@ -213,6 +214,7 @@ class CreateGoalRequest(BaseModel):
     raw_intent: str = Field(min_length=1, max_length=4000)
     autonomy: AutonomyLevel = "prep"
     attachments: list[AttachmentMeta] = Field(default_factory=list)
+    lang: LangCode = "en"
 
 
 class UserDecisionRequest(BaseModel):
@@ -298,6 +300,7 @@ class AgenticCheckoutRequest(BaseModel):
     plan_id: Literal["spark", "pro", "studio"]
     goal_id: str | None = None
     pending_intent: str | None = None
+    lang: LangCode = "en"
 
 
 class AgenticCheckoutResponse(BaseModel):
@@ -347,6 +350,7 @@ class UserProfile(BaseModel):
 
 class HandshakeRequest(BaseModel):
     message: str = Field(min_length=1, max_length=300)
+    lang: LangCode = "en"
 
 
 class HandshakeResponse(BaseModel):
@@ -362,6 +366,7 @@ class AwakenAgentRequest(BaseModel):
     display_name: str = Field(default="Director", max_length=60)
     agent_name: str = Field(default="Atlas", max_length=40)
     custom_code: str | None = Field(default=None, max_length=120)
+    lang: LangCode = "en"
 
 
 class AwakenAgentResponse(BaseModel):

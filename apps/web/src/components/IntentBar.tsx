@@ -2,23 +2,14 @@ import { useRef, useState } from 'react'
 import { ArrowUpRight, Eye, Paperclip, Sparkles, X, Zap } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import { api, type AttachmentMeta, type AutonomyLevel } from '../api/client'
+import { useI18n } from '../i18n/LanguageContext'
 
 interface IntentBarProps {
   onDropIntent: (intent: string, autonomy: AutonomyLevel, attachments: AttachmentMeta[]) => Promise<void>
 }
 
-const AUTONOMY_MODES: {
-  id: AutonomyLevel
-  label: string
-  hint: string
-  icon: typeof Sparkles
-}[] = [
-  { id: 'watch', label: 'Watch', hint: 'Track & confirm before acting', icon: Eye },
-  { id: 'prep', label: 'Prep', hint: 'Do 80% prep, bring me the call', icon: Sparkles },
-  { id: 'handle', label: 'Handle', hint: 'Execute autonomously & report', icon: Zap },
-]
-
 export function IntentBar({ onDropIntent }: IntentBarProps) {
+  const { t } = useI18n()
   const [text, setText] = useState('')
   const [autonomy, setAutonomy] = useState<AutonomyLevel>('prep')
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([])
@@ -26,6 +17,12 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
   const [submitting, setSubmitting] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+
+  const AUTONOMY_MODES = [
+    { id: 'watch' as const, label: t('autonomy_watch'), hint: t('autonomy_watch_hint'), icon: Eye },
+    { id: 'prep' as const, label: t('autonomy_prep'), hint: t('autonomy_prep_hint'), icon: Sparkles },
+    { id: 'handle' as const, label: t('autonomy_handle'), hint: t('autonomy_handle_hint'), icon: Zap },
+  ]
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return
@@ -86,7 +83,7 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
             }
           }}
           rows={2}
-          placeholder="Drop an intent, messy thought, link, or screenshot — your agent takes it from here..."
+          placeholder={t('intent_placeholder')}
           className="w-full resize-none bg-transparent text-[15px] sm:text-base text-[#F4F2EC] placeholder:text-zinc-500 focus:outline-none leading-relaxed"
         />
 
@@ -119,10 +116,9 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
         </AnimatePresence>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
-          {/* Autonomy Dial */}
           <div className="flex items-center gap-1.5">
             <span className="mr-1 hidden text-[11px] font-medium uppercase tracking-wider text-zinc-500 sm:inline">
-              Agency
+              {t('agency')}
             </span>
             <div className="inline-flex rounded-full border border-white/[0.08] bg-[#0B0C0F] p-0.5">
               {AUTONOMY_MODES.map((m) => {
@@ -134,7 +130,7 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
                     type="button"
                     title={m.hint}
                     onClick={() => setAutonomy(m.id)}
-                    className={`relative flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                    className={`relative flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1 text-xs font-medium transition-colors ${
                       active ? 'text-[#0B0C0F]' : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
@@ -153,7 +149,6 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
             </div>
           </div>
 
-          {/* Actions */}
           <div className="flex items-center gap-2">
             <input
               ref={fileRef}
@@ -167,11 +162,10 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
               type="button"
               onClick={() => fileRef.current?.click()}
               disabled={uploading}
-              title="Attach screenshot or file"
               className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-300 transition hover:border-white/20 hover:bg-white/[0.07] disabled:opacity-50"
             >
               <Paperclip className="h-3.5 w-3.5" />
-              <span>{uploading ? 'Uploading...' : 'Attach'}</span>
+              <span>{uploading ? t('uploading') : t('attach')}</span>
             </button>
 
             <button
@@ -180,7 +174,7 @@ export function IntentBar({ onDropIntent }: IntentBarProps) {
               disabled={!text.trim() || submitting}
               className="inline-flex items-center gap-1.5 rounded-full bg-amber-300 px-4 py-1.5 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <span>{submitting ? 'Delegating...' : 'Delegate'}</span>
+              <span>{submitting ? t('delegating') : t('delegate')}</span>
               <ArrowUpRight className="h-3.5 w-3.5" />
             </button>
           </div>

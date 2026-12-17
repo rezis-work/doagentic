@@ -12,7 +12,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
 from sse_starlette.sse import EventSourceResponse
 
-from app.agent.graph import build_agent_graph, synthesize_mission_dossier
+from app.agent.graph import build_agent_graph, resolve_lang, synthesize_mission_dossier
 from app.auth.security import (
     PQ_SUITE_LABEL,
     code_lookup_digest,
@@ -101,6 +101,14 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _req_lang(request: Request, explicit: str | None = None, text: str = "") -> str:
+    if explicit in ("en", "ka"):
+        return resolve_lang(explicit, text)
+    hdr = request.headers.get("accept-language", "").lower()
+    header_lang = "ka" if hdr.startswith("ka") else "en"
+    return resolve_lang(header_lang, text)
+
+
 def _extract_raw_token(request: Request) -> str:
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
@@ -143,12 +151,14 @@ async def _run_goal_thread(
     goal: GoalResponse,
     thread_id: str | None = None,
     extra_state: dict[str, Any] | None = None,
+    lang: str = "en",
 ) -> None:
     tid = thread_id or goal.id
     config = {"configurable": {"thread_id": tid}}
     initial_state: dict[str, Any] = {
         "user_id": user_id,
         "goal_id": goal.id,
+        "lang": resolve_lang(lang, goal.raw_intent),
         "raw_intent": goal.raw_intent,
         "autonomy": goal.autonomy,
         "attachments": [a.model_dump() for a in goal.attachments],
@@ -271,23 +281,31 @@ async def health() -> HealthResponse:
 @app.post("/api/auth/handshake", response_model=HandshakeResponse)
 async def auth_handshake(payload: HandshakeRequest, request: Request) -> HandshakeResponse:
     """Tell your agent your secret code (even casually in a sentence) to unlock your private stage."""
+    lang = _req_lang(request, payload.lang, payload.message)
+    is_ka = lang == "ka"
     ip = _client_ip(request)
     rl = await event_bus.allow_rate_limit(f"hs:{ip}", max_requests=15, window_seconds=60)
     if rl is False or (rl is None and not handshake_limiter.allow(ip)):
-        raise HTTPException(status_code=429, detail="Slow down — too many code attempts. Wait a minute.")
+        raise HTTPException(
+            status_code=429,
+            detail="ძალიან ბევრი მცდელობაა — სცადე 1 წუთში." if is_ka else "Slow down — too many code attempts. Wait a minute.",
+        )
 
     normalized = normalize_agent_code(payload.message)
     if len(normalized) < 4:
         return HandshakeResponse(
             status="unknown_code",
-            agent_reply="That code is a bit short. Speak your full agent code, or wake a new private agent below.",
+            agent_reply=(
+                "კოდი ძალიან მოკლეა. მითხარი შენი სრული აგენტის კოდი ან გააღვიძე ახალი პირადი აგენტი."
+                if is_ka
+                else "That code is a bit short. Speak your full agent code, or wake a new private agent below."
+            ),
             extracted_code=normalized or None,
             suggested_code=generate_agent_code(),
         )
 
     lookup = code_lookup_digest(normalized)
     record = await db.get_user_record_by_code_lookup(lookup)
-    # Seamless backward lookup for any pre-PQ v0 account (transparently upgraded below!)
     if not record:
         record = await db.get_user_record_by_code_lookup(legacy_code_lookup_digest(normalized))
 
@@ -305,15 +323,22 @@ async def auth_handshake(payload: HandshakeRequest, request: Request) -> Handsha
         )
         return HandshakeResponse(
             status="authenticated",
-            agent_reply=f"Welcome back, {user.display_name}. {user.agent_name} is online (PQ-verified).",
+            agent_reply=(
+                f"კეთილი იყოს შენი დაბრუნება, {user.display_name}. {user.agent_name} ხაზზეა (PQ-დაცული)."
+                if is_ka
+                else f"Welcome back, {user.display_name}. {user.agent_name} is online (PQ-verified)."
+            ),
             token=raw_token,
             user=user,
         )
 
-    # Concierge response instead of a harsh SaaS error!
     return HandshakeResponse(
         status="unknown_code",
-        agent_reply="I don't recognize that code yet. Want me to wake a new private agent using that code, or mint a fresh one?",
+        agent_reply=(
+            "ეს კოდი ჯერ არ მეცნობა. გინდა გავაღვიძო ახალი პირადი აგენტი ამ კოდით, თუ ახალი კოდი დავაგენერირო?"
+            if is_ka
+            else "I don't recognize that code yet. Want me to wake a new private agent using that code, or mint a fresh one?"
+        ),
         extracted_code=normalized,
         suggested_code=generate_agent_code(),
     )
@@ -322,16 +347,21 @@ async def auth_handshake(payload: HandshakeRequest, request: Request) -> Handsha
 @app.post("/api/auth/awaken", response_model=AwakenAgentResponse)
 async def auth_awaken(payload: AwakenAgentRequest, request: Request) -> AwakenAgentResponse:
     """Wake a brand-new private agent and mint a memorable Agent Code (or claim a custom passphrase)."""
+    lang = _req_lang(request, payload.lang, payload.display_name)
+    is_ka = lang == "ka"
     ip = _client_ip(request)
     if not handshake_limiter.allow(f"awaken:{ip}"):
-        raise HTTPException(status_code=429, detail="Too many new agents awakened. Wait a minute.")
+        raise HTTPException(
+            status_code=429,
+            detail="ძალიან ბევრი ახალი აგენტი შეიქმნა. დაელოდე 1 წუთს." if is_ka else "Too many new agents awakened. Wait a minute.",
+        )
 
     if payload.custom_code and payload.custom_code.strip():
         agent_code = normalize_agent_code(payload.custom_code)
         if len(agent_code) < 6:
             raise HTTPException(
                 status_code=400,
-                detail="Your secret agent code should be at least 6 characters (e.g., two words + a number).",
+                detail="კოდი მინიმუმ 6 სიმბოლო უნდა იყოს." if is_ka else "Your secret agent code should be at least 6 characters (e.g., two words + a number).",
             )
     else:
         agent_code = generate_agent_code()
@@ -341,10 +371,10 @@ async def auth_awaken(payload: AwakenAgentRequest, request: Request) -> AwakenAg
     if existing:
         raise HTTPException(
             status_code=409,
-            detail="That secret code is already claimed. Try another phrase or let me mint a unique one.",
+            detail="ეს კოდი უკვე დაკავებულია. სცადე სხვა ფრაზა." if is_ka else "That secret code is already claimed. Try another phrase or let me mint a unique one.",
         )
 
-    display_name = payload.display_name.strip() or "Director"
+    display_name = payload.display_name.strip() or ("დირექტორი" if is_ka else "Director")
     agent_name = payload.agent_name.strip() or "Atlas"
     user = await db.create_user(
         display_name=display_name,
@@ -358,7 +388,11 @@ async def auth_awaken(payload: AwakenAgentRequest, request: Request) -> AwakenAg
         token=raw_token,
         user=user,
         agent_code=agent_code,
-        agent_reply=f"{agent_name} is awake and protected with post-quantum cryptography (ML-DSA-65 + SHA3-512). Keep this code to unlock your stage anytime.",
+        agent_reply=(
+            f"{agent_name} გაღვიძებულია და დაცულია პოსტ-კვანტური კრიპტოგრაფიით (ML-DSA-65 + SHA3-512). შეინახე ეს კოდი სცენის გასახსნელად."
+            if is_ka
+            else f"{agent_name} is awake and protected with post-quantum cryptography (ML-DSA-65 + SHA3-512). Keep this code to unlock your stage anytime."
+        ),
     )
 
 
@@ -408,19 +442,39 @@ def _build_billing_card(
     *,
     reason: str,
     pending_intent: str | None = None,
+    lang: str = "en",
 ) -> BillingCardPayload:
-    packs = [BillingPackOption.model_validate(pack_to_dict(p)) for p in TOKEN_PACKS.values()]
+    is_ka = lang == "ka"
+    packs = [BillingPackOption.model_validate(pack_to_dict(p, lang=lang)) for p in TOKEN_PACKS.values()]
     if reason == "depleted":
-        headline = f"{user.agent_name} needs fuel to keep working"
+        headline = (
+            f"{user.agent_name}-ს საწვავი სჭირდება გასაგრძელებლად"
+            if is_ka
+            else f"{user.agent_name} needs fuel to keep working"
+        )
         note = (
-            f"You've used all {wallet.tokens_limit:,} tokens on your {wallet.plan_tier} plan. "
-            f"Pick a Bank of Georgia (BOG) token refill below — the second it clears, I'll automatically run your goal."
+            f"შენი {wallet.plan_tier} პაკეტის ყველა {wallet.tokens_limit:,} ტოკენი ამოიწურა. "
+            f"აირჩიე საქართველოს ბანკის (BOG) შევსების პაკეტი და გადახდისთანავე ავტომატურად გავაგრძელებ შენს საქმეს."
+            if is_ka
+            else (
+                f"You've used all {wallet.tokens_limit:,} tokens on your {wallet.plan_tier} plan. "
+                f"Pick a Bank of Georgia (BOG) token refill below — the second it clears, I'll automatically run your goal."
+            )
         )
     else:
-        headline = f"Refuel {user.agent_name} via Bank of Georgia"
+        headline = (
+            f"შეავსე {user.agent_name}-ის ტოკენები საქართველოს ბანკით"
+            if is_ka
+            else f"Refuel {user.agent_name} via Bank of Georgia"
+        )
         note = (
-            f"You have {wallet.tokens_remaining:,} of {wallet.tokens_limit:,} tokens left "
-            f"({wallet.pct_used:.0f}% used on {wallet.plan_tier}). Tap a pack to check out seamlessly with BOG."
+            f"დარჩენილია {wallet.tokens_remaining:,} / {wallet.tokens_limit:,} ტოკენი "
+            f"(გამოყენებულია {wallet.pct_used:.0f}%). აირჩიე პაკეტი და გადაიხადე BOG-ით."
+            if is_ka
+            else (
+                f"You have {wallet.tokens_remaining:,} of {wallet.tokens_limit:,} tokens left "
+                f"({wallet.pct_used:.0f}% used on {wallet.plan_tier}). Tap a pack to check out seamlessly with BOG."
+            )
         )
     return BillingCardPayload(
         headline=headline,
@@ -442,8 +496,9 @@ async def _spawn_billing_goal(
     reason: str,
     raw_intent: str,
     pending_intent: str | None = None,
+    lang: str = "en",
 ) -> GoalResponse:
-    card = _build_billing_card(wallet, user, reason=reason, pending_intent=pending_intent)
+    card = _build_billing_card(wallet, user, reason=reason, pending_intent=pending_intent, lang=lang)
     goal = await db.create_goal(
         user_id=user.id,
         raw_intent=raw_intent,
@@ -452,7 +507,7 @@ async def _spawn_billing_goal(
     )
     updated = await db.update_goal(
         goal.id,
-        title="Refuel Agent Tokens (BOG)",
+        title="ტოკენების შევსება (BOG)" if lang == "ka" else "Refuel Agent Tokens (BOG)",
         status="needs_call",
         card=card.model_dump(),
         clear_current_step=True,
@@ -461,7 +516,9 @@ async def _spawn_billing_goal(
     act = await db.add_activity(
         user.id,
         updated.id,
-        "Prepared Bank of Georgia (BOG) agentic refill card",
+        "მომზადდა საქართველოს ბანკის (BOG) შევსების ბარათი"
+        if lang == "ka"
+        else "Prepared Bank of Georgia (BOG) agentic refill card",
         "card",
     )
     await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
@@ -578,29 +635,39 @@ async def billing_wallet(user: UserProfile = Depends(get_current_user)) -> Token
 
 
 @app.post("/api/billing/propose", response_model=GoalResponse)
-async def billing_propose(user: UserProfile = Depends(get_current_user)) -> GoalResponse:
+async def billing_propose(
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> GoalResponse:
     """Ask your agent to surface a personalized Bank of Georgia refill card right on your stage."""
+    lang = _req_lang(request)
     wallet = await db.get_token_wallet(user.id)
     reason = "depleted" if wallet.tokens_remaining <= 0 else "requested"
     return await _spawn_billing_goal(
         user,
         wallet,
         reason=reason,
-        raw_intent="Refuel my agent tokens via Bank of Georgia (BOG)",
+        raw_intent="ტოკენების შევსება საქართველოს ბანკით (BOG)"
+        if lang == "ka"
+        else "Refuel my agent tokens via Bank of Georgia (BOG)",
+        lang=lang,
     )
 
 
 @app.post("/api/billing/checkout", response_model=AgenticCheckoutResponse)
 async def billing_checkout(
     payload: AgenticCheckoutRequest,
+    request: Request,
     user: UserProfile = Depends(get_current_user),
 ) -> AgenticCheckoutResponse:
+    lang = _req_lang(request, payload.lang)
     pack = TOKEN_PACKS.get(payload.plan_id)
     if not pack:
         raise HTTPException(status_code=400, detail="Unknown token pack")
 
     order_id = f"bog_{uuid.uuid4().hex[:14]}"
     cfg = get_settings()
+    pack_label = pack.name_ka if lang == "ka" else pack.name
 
     if cfg.bog_live_enabled:
         callback_url = f"{cfg.public_api_url.rstrip('/')}/api/billing/bog/callback"
@@ -611,10 +678,11 @@ async def billing_checkout(
                 external_order_id=order_id,
                 amount_gel=pack.amount_gel,
                 product_id=f"do-tokens-{pack.id}",
-                product_title=f"do. {pack.name} (+{pack.tokens:,} agent tokens)",
+                product_title=f"do. {pack_label} (+{pack.tokens:,} tokens)",
                 callback_url=callback_url,
                 success_url=success_url,
                 fail_url=fail_url,
+                lang=lang,
             )
         except Exception as exc:
             logger.exception("BOG order creation failed")
@@ -636,7 +704,11 @@ async def billing_checkout(
             order=order,
             mode="bog_live",
             redirect_url=redirect_url,
-            agent_note=f"Bank of Georgia checkout ready ({pack.amount_gel:.0f} GEL). Opening secure BOG payment page...",
+            agent_note=(
+                f"საქართველოს ბანკის გადახდა მზადაა ({pack.amount_gel:.0f} ₾). გადამისამართება BOG-ის დაცულ გვერდზე..."
+                if lang == "ka"
+                else f"Bank of Georgia checkout ready ({pack.amount_gel:.0f} GEL). Opening secure BOG payment page..."
+            ),
         )
 
     # Local dev / Sandbox mode when BOG_CLIENT_ID & BOG_CLIENT_SECRET are not yet configured
@@ -793,19 +865,20 @@ async def bog_sandbox_complete(
 @app.post("/api/goals", response_model=GoalResponse)
 async def create_goal(
     payload: CreateGoalRequest,
+    request: Request,
     user: UserProfile = Depends(get_current_user),
 ) -> GoalResponse:
     raw_intent = payload.raw_intent.strip()
+    lang = _req_lang(request, payload.lang, raw_intent)
     wallet = await db.get_token_wallet(user.id)
 
-    # Agentic Billing: if the user asks to buy/top up tokens OR ran out of 50k free tokens,
-    # surface a native Bank of Georgia BillingCard directly on the Living Stage!
     if is_billing_intent(raw_intent):
         return await _spawn_billing_goal(
             user,
             wallet,
             reason="depleted" if wallet.tokens_remaining <= 0 else "requested",
             raw_intent=raw_intent,
+            lang=lang,
         )
 
     if wallet.tokens_remaining <= 0:
@@ -813,8 +886,9 @@ async def create_goal(
             user,
             wallet,
             reason="depleted",
-            raw_intent=f"Refuel tokens to run: {raw_intent[:80]}",
+            raw_intent=f"ტოკენების შევსება: {raw_intent[:80]}" if lang == "ka" else f"Refuel tokens to run: {raw_intent[:80]}",
             pending_intent=raw_intent,
+            lang=lang,
         )
 
     goal = await db.create_goal(
@@ -823,11 +897,16 @@ async def create_goal(
         autonomy=payload.autonomy,
         attachments=payload.attachments,
     )
-    act = await db.add_activity(user.id, goal.id, f"Captured intent ({goal.autonomy} mode)", "info")
+    act = await db.add_activity(
+        user.id,
+        goal.id,
+        f"მიზანი მიღებულია ({goal.autonomy})" if lang == "ka" else f"Captured intent ({goal.autonomy} mode)",
+        "info",
+    )
     await event_bus.publish(user.id, "goal.updated", goal.model_dump(mode="json"))
     await event_bus.publish(user.id, "agent.step", act.model_dump(mode="json"))
 
-    task = asyncio.create_task(_run_goal_thread(user.id, goal))
+    task = asyncio.create_task(_run_goal_thread(user.id, goal, lang=lang))
     _track_task(task)
     return goal
 
@@ -938,11 +1017,13 @@ async def toggle_mission_step(
 async def run_mission_step(
     goal_id: str,
     step_id: str,
+    request: Request,
     user: UserProfile = Depends(get_current_user),
 ) -> GoalResponse:
     goal = await db.get_goal(goal_id, user.id)
     if not goal or not goal.mission:
         raise HTTPException(status_code=404, detail="Active mission not found")
+    lang = _req_lang(request, text=goal.raw_intent)
 
     mission = goal.mission
     step = next((s for s in mission.steps if s.id == step_id), None)
@@ -955,7 +1036,7 @@ async def run_mission_step(
         status="working",
         clear_card=True,
         mission=mission.model_dump(),
-        current_step=f"Agent taking over step: {step.title}...",
+        current_step=f"აგენტი მუშაობს ნაბიჯზე: {step.title}..." if lang == "ka" else f"Agent taking over step: {step.title}...",
     )
     assert updated is not None
     await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
@@ -968,6 +1049,7 @@ async def run_mission_step(
                 user.id,
                 updated,
                 thread_id=new_thread_id,
+                lang=lang,
                 extra_state={
                     "mission": mission.model_dump(),
                     "active_mission_step_id": step_id,
@@ -983,24 +1065,26 @@ async def run_mission_step(
 @app.post("/api/goals/{goal_id}/mission/complete", response_model=GoalResponse)
 async def complete_mission(
     goal_id: str,
+    request: Request,
     user: UserProfile = Depends(get_current_user),
 ) -> GoalResponse:
     goal = await db.get_goal(goal_id, user.id)
     if not goal or not goal.mission:
         raise HTTPException(status_code=404, detail="Active mission not found")
+    lang = _req_lang(request, text=goal.raw_intent)
 
     updated = await db.update_goal(
         goal_id,
         status="working",
         clear_card=True,
-        current_step="Wrapping up your full Mission Dossier...",
+        current_step="ვამზადებ მისიის სრულ დოსიეს..." if lang == "ka" else "Wrapping up your full Mission Dossier...",
     )
     assert updated is not None
     await event_bus.publish(user.id, "goal.updated", updated.model_dump(mode="json"))
 
     async def _wrap() -> None:
         try:
-            await synthesize_mission_dossier(user.id, updated)
+            await synthesize_mission_dossier(user.id, updated, lang=lang)  # type: ignore[arg-type]
         except Exception as exc:
             logger.exception("Mission wrap failed for %s", goal_id)
             await db.update_goal(goal_id, status="mission", current_step=str(exc)[:160])

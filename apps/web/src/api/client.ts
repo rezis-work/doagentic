@@ -1,4 +1,5 @@
 import type { components } from './schema'
+import { getStoredLang } from '../i18n/LanguageContext'
 
 export type Goal = components['schemas']['GoalResponse']
 export type ActivityEvent = components['schemas']['ActivityEvent']
@@ -58,7 +59,10 @@ export class UnauthorizedError extends Error {
 }
 
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  const headers: Record<string, string> = { ...extra }
+  const headers: Record<string, string> = {
+    'Accept-Language': getStoredLang(),
+    ...extra,
+  }
   const token = getSessionToken()
   if (token) {
     headers['Authorization'] = `Bearer ${token}`
@@ -97,7 +101,7 @@ export const api = {
   handshake: (message: string) =>
     request<HandshakeResponse>('/api/auth/handshake', {
       method: 'POST',
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, lang: getStoredLang() }),
     }),
 
   awaken: (display_name: string, agent_name: string, custom_code?: string) =>
@@ -107,6 +111,7 @@ export const api = {
         display_name,
         agent_name,
         custom_code: custom_code || null,
+        lang: getStoredLang(),
       }),
     }),
 
@@ -142,6 +147,7 @@ export const api = {
         plan_id,
         goal_id: goal_id || null,
         pending_intent: pending_intent || null,
+        lang: getStoredLang(),
       }),
     }),
 
@@ -162,7 +168,7 @@ export const api = {
   createGoal: (raw_intent: string, autonomy: AutonomyLevel, attachments: AttachmentMeta[]) =>
     request<Goal>('/api/goals', {
       method: 'POST',
-      body: JSON.stringify({ raw_intent, autonomy, attachments }),
+      body: JSON.stringify({ raw_intent, autonomy, attachments, lang: getStoredLang() }),
     }),
 
   decideGoal: (goalId: string, decision: UserDecision) =>

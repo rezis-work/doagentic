@@ -19,6 +19,7 @@ import {
   type TokenWallet,
   type UserDecision,
 } from '../../api/client'
+import { useI18n } from '../../i18n/LanguageContext'
 
 interface Props {
   goal: Goal
@@ -35,6 +36,7 @@ function formatTokens(n: number): string {
 }
 
 export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted }: Props) {
+  const { t } = useI18n()
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null)
   const [sandboxOrder, setSandboxOrder] = useState<AgenticCheckoutResponse | null>(null)
   const [settling, setSettling] = useState(false)
@@ -92,10 +94,10 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F96302]/35 bg-[#F96302]/15 px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wider text-orange-200">
               <Landmark className="h-3 w-3" />
-              Bank of Georgia · BOG Pay
+              {t('bog_badge')}
             </span>
             <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] uppercase text-zinc-400">
-              {card.bog_mode === 'live' ? 'Live BOG' : 'BOG Sandbox'}
+              {card.bog_mode === 'live' ? t('bog_live') : t('bog_sandbox')}
             </span>
           </div>
 
@@ -106,7 +108,7 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
             className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-300"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            <span>Dismiss</span>
+            <span>{t('dismiss')}</span>
           </button>
         </div>
 
@@ -125,11 +127,11 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
             <span className="inline-flex items-center gap-1.5 text-zinc-300">
               <Flame className="h-3.5 w-3.5 text-amber-300" />
               <span>
-                <strong>{card.tokens_remaining.toLocaleString()}</strong> tokens remaining
+                <strong>{card.tokens_remaining.toLocaleString()}</strong> {t('tokens_remaining')}
               </span>
             </span>
             <span className="font-mono text-[11px] text-zinc-500">
-              {card.tokens_used.toLocaleString()} / {card.tokens_limit.toLocaleString()} used ({pct}%)
+              {card.tokens_used.toLocaleString()} / {card.tokens_limit.toLocaleString()} {t('tokens_used_of')} ({pct}%)
             </span>
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
@@ -144,7 +146,7 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
             <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-amber-200/90">
               <Sparkles className="h-3 w-3 shrink-0" />
               <span className="truncate">
-                Will auto-run right after BOG clears: “{card.pending_intent}”
+                {t('will_autorun')} “{card.pending_intent}”
               </span>
             </p>
           )}
@@ -276,7 +278,11 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
                       ) : (
                         <Landmark className="h-3.5 w-3.5" />
                       )}
-                      <span>{isLoading ? 'Opening BOG...' : `Pay ${pack.amount_gel.toFixed(0)} GEL · BOG`}</span>
+                      <span>
+                        {isLoading
+                          ? t('opening_bog')
+                          : `${t('pay_bog_prefix')} ${pack.amount_gel.toFixed(0)} ₾ · BOG`}
+                      </span>
                     </button>
                   </div>
                 )
@@ -285,12 +291,12 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
           )}
         </AnimatePresence>
 
-        <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-[11px] text-zinc-500">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-[11px] text-zinc-500">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-            Idempotent webhook fulfillment · Card & Apple Pay via BOG
+            {t('bog_footer')}
           </span>
-          <span className="font-mono">50k free on every account</span>
+          <span className="font-mono">{t('free_allowance_note')}</span>
         </div>
       </div>
     </motion.article>

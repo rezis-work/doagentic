@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, Share, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
+import { useI18n } from '../i18n/LanguageContext'
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>
@@ -10,6 +11,7 @@ interface BeforeInstallPromptEvent extends Event {
 const DISMISS_KEY = 'do_agentic_pwa_dismissed'
 
 export function InstallPwaBanner() {
+  const { t } = useI18n()
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null)
   const [iosTip, setIosTip] = useState(false)
   const [dismissed, setDismissed] = useState(() => {
@@ -81,9 +83,7 @@ export function InstallPwaBanner() {
               <Share className="h-4 w-4 shrink-0 text-amber-300" />
             )}
             <span className="truncate">
-              {deferred
-                ? 'Install do. for a native full-screen mobile experience'
-                : 'Install do. on iPhone: tap Share → Add to Home Screen'}
+              {deferred ? t('pwa_install_android') : t('pwa_install_ios')}
             </span>
           </div>
 
@@ -94,7 +94,7 @@ export function InstallPwaBanner() {
                 onClick={() => void install()}
                 className="rounded-lg bg-amber-300 px-3 py-1 text-[11px] font-semibold text-[#0B0C0F] transition hover:bg-amber-200"
               >
-                Install
+                {t('install')}
               </button>
             )}
             <button

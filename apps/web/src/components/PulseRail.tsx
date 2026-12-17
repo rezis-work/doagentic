@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import type { ActivityEvent, Goal } from '../api/client'
+import { useI18n } from '../i18n/LanguageContext'
 
 interface PulseRailProps {
   handledGoals: Goal[]
@@ -32,6 +33,7 @@ export function PulseRail({
   onReopen,
   onDelete,
 }: PulseRailProps) {
+  const { t } = useI18n()
   const [tab, setTab] = useState<Tab>(initialTab)
 
   return (
@@ -39,26 +41,26 @@ export function PulseRail({
       <div className="flex items-center gap-1 rounded-xl border border-white/[0.06] bg-[#0B0C0F] p-1">
         {(
           [
-            { id: 'handled', label: 'Handled', count: handledGoals.length, icon: CheckCircle2 },
-            { id: 'pulse', label: 'Pulse', count: activities.length, icon: Activity },
-            { id: 'deferred', label: 'Later', count: deferredGoals.length, icon: Clock },
+            { id: 'handled', label: t('handled'), count: handledGoals.length, icon: CheckCircle2 },
+            { id: 'pulse', label: t('pulse'), count: activities.length, icon: Activity },
+            { id: 'deferred', label: t('later'), count: deferredGoals.length, icon: Clock },
           ] as const
-        ).map((t) => {
-          const Icon = t.icon
-          const active = tab === t.id
+        ).map((tabItem) => {
+          const Icon = tabItem.icon
+          const active = tab === tabItem.id
           return (
             <button
-              key={t.id}
+              key={tabItem.id}
               type="button"
-              onClick={() => setTab(t.id)}
+              onClick={() => setTab(tabItem.id)}
               className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
                 active ? 'bg-white/[0.09] text-[#F4F2EC]' : 'text-zinc-500 hover:text-zinc-300'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
-              <span>{t.label}</span>
-              {t.count > 0 && (
-                <span className="font-mono text-[10px] text-zinc-400">{t.count}</span>
+              <span className="truncate">{tabItem.label}</span>
+              {tabItem.count > 0 && (
+                <span className="font-mono text-[10px] text-zinc-400">{tabItem.count}</span>
               )}
             </button>
           )
@@ -69,9 +71,7 @@ export function PulseRail({
         {tab === 'handled' && (
           <>
             {handledGoals.length === 0 ? (
-              <p className="py-10 text-center text-xs text-zinc-500">
-                Completed outcomes land here. Click any to open its full Dossier canvas.
-              </p>
+              <p className="py-10 text-center text-xs text-zinc-500">{t('handled_empty')}</p>
             ) : (
               <AnimatePresence initial={false}>
                 {handledGoals.map((goal) => {
@@ -108,7 +108,7 @@ export function PulseRail({
 
                       <div className="mt-2.5 flex items-center justify-between text-[10px]">
                         <span className="font-mono text-emerald-300/80">
-                          {actionCount > 0 ? `${actionCount} action${actionCount > 1 ? 's' : ''} ready` : 'Open Dossier'}
+                          {actionCount > 0 ? `${actionCount} ${t('actions_ready')}` : t('open_dossier')}
                         </span>
                         <span className="font-mono text-zinc-600">
                           {new Date(goal.updated_at).toLocaleTimeString([], {
@@ -128,9 +128,7 @@ export function PulseRail({
         {tab === 'pulse' && (
           <>
             {activities.length === 0 ? (
-              <p className="py-10 text-center text-xs text-zinc-500">
-                Live agent activity will stream here in real time.
-              </p>
+              <p className="py-10 text-center text-xs text-zinc-500">{t('pulse_empty')}</p>
             ) : (
               <div className="space-y-2">
                 {activities.map((act) => (
@@ -157,9 +155,7 @@ export function PulseRail({
         {tab === 'deferred' && (
           <>
             {deferredGoals.length === 0 ? (
-              <p className="py-10 text-center text-xs text-zinc-500">
-                Nothing deferred right now.
-              </p>
+              <p className="py-10 text-center text-xs text-zinc-500">{t('later_empty')}</p>
             ) : (
               <div className="space-y-2.5">
                 {deferredGoals.map((goal) => (
@@ -177,14 +173,14 @@ export function PulseRail({
                         onClick={() => onReopen(goal.id)}
                         className="inline-flex items-center gap-1 rounded-full border border-amber-300/30 bg-amber-300/10 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-300/20"
                       >
-                        <RotateCcw className="h-3 w-3" /> Wake Up
+                        <RotateCcw className="h-3 w-3" /> {t('wake_up')}
                       </button>
                       <button
                         type="button"
                         onClick={() => onDelete(goal.id)}
                         className="text-[11px] text-zinc-500 hover:text-rose-300"
                       >
-                        Delete
+                        {t('delete')}
                       </button>
                     </div>
                   </div>

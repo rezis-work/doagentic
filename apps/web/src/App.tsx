@@ -37,28 +37,10 @@ import { OutcomeDossier } from './components/OutcomeDossier'
 import { PulseRail } from './components/PulseRail'
 import { TokenFuelDrawer } from './components/TokenFuelDrawer'
 import { MorphingCard } from './components/cards/MorphingCard'
-
-const STARTER_INTENTS = [
-  {
-    label: 'Research & Buy Link',
-    prompt: 'Find a thoughtful birthday gift for my dad who loves espresso, under $100',
-    autonomy: 'prep' as AutonomyLevel,
-  },
-  {
-    label: 'Draft & Open in Mail',
-    prompt:
-      'Politely decline Friday afternoon product sync with Alex and suggest Tuesday morning instead',
-    autonomy: 'prep' as AutonomyLevel,
-  },
-  {
-    label: 'Living Mission (Multi-Step)',
-    prompt:
-      'Plan a 3-day weekend escape to Lisbon for two focused on food, walkability, and viewpoints',
-    autonomy: 'prep' as AutonomyLevel,
-  },
-]
+import { LanguageToggle, useI18n } from './i18n/LanguageContext'
 
 export function App() {
+  const { t } = useI18n()
   const [user, setUser] = useState<UserProfile | null>(null)
   const [authChecking, setAuthChecking] = useState(true)
   const [greeting, setGreeting] = useState<string | null>(null)
@@ -287,7 +269,7 @@ export function App() {
     return (
       <div className="flex min-h-screen items-center justify-center text-xs text-zinc-500">
         <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-300" />
-        Waking your agent...
+        {t('waking_agent')}
       </div>
     )
   }
@@ -393,6 +375,12 @@ export function App() {
         ? `${(n / 1_000).toFixed(1)}k`
         : `${n}`
 
+  const starterIntents = [
+    { label: t('starter_1_label'), prompt: t('starter_1_prompt'), autonomy: 'prep' as AutonomyLevel },
+    { label: t('starter_2_label'), prompt: t('starter_2_prompt'), autonomy: 'prep' as AutonomyLevel },
+    { label: t('starter_3_label'), prompt: t('starter_3_prompt'), autonomy: 'prep' as AutonomyLevel },
+  ]
+
   const hasStageActivity =
     activeMissions.length > 0 || standaloneWorking.length > 0 || standaloneNeedsCall.length > 0
 
@@ -423,7 +411,7 @@ export function App() {
                   }`}
                 />
               </span>
-              <span>{connected ? `${user.agent_name} Live` : 'Connecting...'}</span>
+              <span>{connected ? `${user.agent_name} · ${t('live')}` : t('connecting')}</span>
               <span className="hidden items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-500 sm:inline-flex">
                 <HardDrive className="h-2.5 w-2.5" />
                 {storageMode === 'tigris' ? 'Tigris' : 'Local'}
@@ -431,27 +419,14 @@ export function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="hidden items-center gap-1.5 rounded-full border border-white/[0.07] bg-[#12141A] px-3 py-1 text-xs md:flex">
-              {activeMissions.length > 0 && (
-                <>
-                  <span className="text-emerald-300">
-                    {activeMissions.length} mission{activeMissions.length > 1 ? 's' : ''}
-                  </span>
-                  <span className="text-zinc-600">·</span>
-                </>
-              )}
-              <span className="text-amber-200">{standaloneNeedsCall.length} your call</span>
-              <span className="text-zinc-600">·</span>
-              <span className="text-zinc-400">{handledGoals.length} handled</span>
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <LanguageToggle />
 
             {/* Live Token Fuel Pill */}
             {wallet && (
               <button
                 type="button"
                 onClick={() => setFuelOpen(true)}
-                title="View live token tracker or refuel via Bank of Georgia"
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
                   wallet.tokens_remaining <= 0
                     ? 'border-rose-400/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
@@ -480,7 +455,7 @@ export function App() {
               className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/25 bg-violet-400/10 px-3 py-1.5 text-xs font-medium text-violet-200 transition hover:bg-violet-400/20"
             >
               <Brain className="h-3.5 w-3.5" />
-              <span>Memory</span>
+              <span className="hidden sm:inline">{t('memory')}</span>
               {memories.length > 0 && (
                 <span className="font-mono text-[11px] text-violet-300">{memories.length}</span>
               )}
@@ -491,11 +466,11 @@ export function App() {
             <button
               type="button"
               onClick={() => void handleLock()}
-              title="Log out & lock your stage"
+              title={t('logout_lock')}
               className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-400 transition hover:border-rose-400/35 hover:bg-rose-500/10 hover:text-rose-200"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Log out</span>
+              <span className="hidden sm:inline">{t('log_out')}</span>
             </button>
           </div>
         </header>
@@ -539,7 +514,7 @@ export function App() {
               <div className="flex items-center gap-2.5 text-xs text-emerald-100">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span>
-                  Outcome ready:{' '}
+                  {t('outcome_ready')}{' '}
                   <strong>
                     {recentHandledBanner.artifact?.outcome_title || recentHandledBanner.title}
                   </strong>
@@ -554,7 +529,7 @@ export function App() {
                   }}
                   className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-[#0B0C0F] transition hover:bg-emerald-300"
                 >
-                  <span>Open Full Dossier</span>
+                  <span>{t('open_full_dossier')}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </button>
                 <button
@@ -562,7 +537,7 @@ export function App() {
                   onClick={() => setRecentHandledBanner(null)}
                   className="text-xs text-zinc-400 hover:text-zinc-200"
                 >
-                  Dismiss
+                  {t('dismiss')}
                 </button>
               </div>
             </motion.div>
@@ -591,7 +566,7 @@ export function App() {
                       className="space-y-2.5"
                     >
                       <p className="font-mono text-[11px] uppercase tracking-widest text-emerald-300/80">
-                        Agent Working
+                        {t('agent_working')}
                       </p>
                       {standaloneWorking.map((goal) => (
                         <motion.div
@@ -609,7 +584,7 @@ export function App() {
                                 {goal.title}
                               </p>
                               <p className="truncate font-mono text-[11px] text-emerald-200/80">
-                                {goal.current_step || 'Preparing your decision surface...'}
+                                {goal.current_step || t('preparing_surface')}
                               </p>
                             </div>
                           </div>
@@ -620,7 +595,7 @@ export function App() {
                             <button
                               type="button"
                               onClick={() => void handleReopen(goal.id)}
-                              title="Restart agent on this goal"
+                              title={t('restart_goal')}
                               className="rounded-md p-1 text-zinc-500 transition hover:bg-white/10 hover:text-amber-200"
                             >
                               <RotateCcw className="h-3.5 w-3.5" />
@@ -628,7 +603,7 @@ export function App() {
                             <button
                               type="button"
                               onClick={() => void handleDeleteGoal(goal.id)}
-                              title="Cancel & remove"
+                              title={t('cancel_remove')}
                               className="rounded-md p-1 text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-300"
                             >
                               <X className="h-3.5 w-3.5" />
@@ -664,12 +639,10 @@ export function App() {
                   {(standaloneNeedsCall.length > 0 || !hasStageActivity) && (
                     <div className="mb-3 flex items-center justify-between">
                       <p className="font-mono text-[11px] uppercase tracking-widest text-amber-200/80">
-                        Needs Your Call
+                        {t('needs_your_call')}
                       </p>
                       {standaloneNeedsCall.length > 0 && (
-                        <span className="text-xs text-zinc-500">
-                          Tap to resolve · steer without chat
-                        </span>
+                        <span className="text-xs text-zinc-500">{t('tap_to_resolve')}</span>
                       )}
                     </div>
                   )}
@@ -677,7 +650,7 @@ export function App() {
                   {loading ? (
                     <div className="flex items-center justify-center rounded-2xl border border-white/[0.07] bg-[#12141A] py-16 text-xs text-zinc-500">
                       <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-300" />
-                      Loading your stage...
+                      {t('loading_stage')}
                     </div>
                   ) : standaloneNeedsCall.length > 0 ? (
                     <div className="space-y-4">
@@ -706,16 +679,14 @@ export function App() {
                         className="mt-4 text-2xl text-[#F4F2EC]"
                         style={{ fontFamily: 'var(--font-serif)' }}
                       >
-                        Your stage is clear, {user.display_name}.
+                        {t('stage_clear_title')}, {user.display_name}.
                       </h3>
                       <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-zinc-400">
-                        Drop any intent above. {user.agent_name} searches live links, runs
-                        multi-step missions, and brings you 1-tap decision cards & full outcome
-                        dossiers.
+                        {user.agent_name} {t('stage_clear_body')}
                       </p>
 
                       <div className="mt-6 grid gap-2.5 text-left sm:grid-cols-3">
-                        {STARTER_INTENTS.map((item) => (
+                        {starterIntents.map((item) => (
                           <button
                             key={item.label}
                             type="button"
@@ -781,7 +752,7 @@ export function App() {
             }`}
           >
             <Sparkles className="h-4 w-4" />
-            <span>Stage</span>
+            <span>{t('stage')}</span>
           </button>
 
           <button
@@ -797,7 +768,10 @@ export function App() {
             }`}
           >
             <CheckCircle2 className="h-4 w-4" />
-            <span>Handled{handledGoals.length > 0 ? ` · ${handledGoals.length}` : ''}</span>
+            <span>
+              {t('handled')}
+              {handledGoals.length > 0 ? ` · ${handledGoals.length}` : ''}
+            </span>
           </button>
 
           <button
@@ -811,7 +785,7 @@ export function App() {
             }`}
           >
             <Activity className="h-4 w-4" />
-            <span>Pulse</span>
+            <span>{t('pulse')}</span>
           </button>
 
           <button
@@ -820,7 +794,7 @@ export function App() {
             className="flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-zinc-400 transition active:bg-white/10"
           >
             <Flame className="h-4 w-4 text-amber-300" />
-            <span>{wallet ? formatFuel(wallet.tokens_remaining) : 'Fuel'}</span>
+            <span>{wallet ? formatFuel(wallet.tokens_remaining) : t('fuel')}</span>
           </button>
         </div>
       </nav>

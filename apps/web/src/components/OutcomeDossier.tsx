@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { motion } from 'motion/react'
 import type { AutonomyLevel, FollowUpSuggestion, Goal } from '../api/client'
+import { useI18n } from '../i18n/LanguageContext'
 import { ActionButtonBar } from './ActionButtonBar'
 
 interface OutcomeDossierProps {
@@ -21,6 +22,7 @@ interface OutcomeDossierProps {
 }
 
 export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDossierProps) {
+  const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   const art = goal.artifact
 
@@ -58,13 +60,13 @@ export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDo
             className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-white/25 hover:bg-white/[0.08]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to Stage</span>
+            <span>{t('back_to_stage')}</span>
           </button>
 
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-medium text-emerald-200">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Outcome Dossier
+              {t('outcome_dossier')}
             </span>
             <button
               type="button"
@@ -72,7 +74,6 @@ export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDo
                 onDelete(goal.id)
                 onBack()
               }}
-              title="Remove outcome"
               className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-300"
             >
               <Trash2 className="h-4 w-4" />
@@ -83,7 +84,7 @@ export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDo
         {/* Hero */}
         <div className="mt-6">
           <p className="font-mono text-[11px] text-zinc-500">
-            Original intent: “{goal.raw_intent}”
+            {t('original_intent')} “{goal.raw_intent}”
           </p>
           <h1
             className="mt-2 text-3xl sm:text-4xl leading-tight text-[#F4F2EC]"
@@ -100,7 +101,7 @@ export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDo
         {art?.actions && art.actions.length > 0 && (
           <div className="mt-6 rounded-xl border border-white/[0.08] bg-[#0C0E14] p-4">
             <p className="mb-2.5 font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-              Ready to Execute
+              {t('ready_to_execute')}
             </p>
             <ActionButtonBar actions={art.actions} size="md" />
           </div>
@@ -111,7 +112,7 @@ export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDo
           <div className="mt-6 rounded-xl border border-white/[0.08] bg-[#0C0E14] p-5">
             <div className="mb-3 flex items-center justify-between">
               <span className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-                Ready-to-Use Text
+                {t('ready_text')}
               </span>
               <button
                 type="button"
@@ -119,7 +120,7 @@ export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDo
                 className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200 transition hover:bg-emerald-400/20"
               >
                 {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copied ? 'Copied' : 'Copy'}</span>
+                <span>{copied ? t('copied') : t('copy')}</span>
               </button>
             </div>
             <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#F4F2EC]">
@@ -159,7 +160,7 @@ export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDo
         {art?.highlights && art.highlights.length > 0 && (!art.sections || art.sections.length === 0) && (
           <div className="mt-6 rounded-xl border border-white/[0.08] bg-[#0E1016] p-5">
             <h3 className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-              Key Highlights
+              {t('key_highlights')}
             </h3>
             <ul className="mt-3 space-y-2">
               {art.highlights.map((h, i) => (
@@ -176,7 +177,7 @@ export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDo
         {art?.links && art.links.length > 0 && (
           <div className="mt-5 flex flex-wrap items-center gap-2">
             <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-              Sources:
+              {t('sources')}
             </span>
             {art.links.map((l, idx) => (
               <a
@@ -198,7 +199,7 @@ export function OutcomeDossier({ goal, onBack, onFollowUp, onDelete }: OutcomeDo
           <div className="mt-7 border-t border-white/[0.07] pt-5">
             <div className="flex items-center gap-1.5 text-xs text-zinc-400">
               <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-              <span className="font-medium text-zinc-300">Keep going — chain next action</span>
+              <span className="font-medium text-zinc-300">{t('keep_going')}</span>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               {art.follow_ups.map((f, idx) => (

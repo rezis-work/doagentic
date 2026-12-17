@@ -17,6 +17,7 @@ import {
   type HandshakeResponse,
   type UserProfile,
 } from '../api/client'
+import { LanguageToggle, useI18n } from '../i18n/LanguageContext'
 
 interface AgentGateProps {
   onAuthenticated: (user: UserProfile, greeting?: string) => void
@@ -42,13 +43,13 @@ function getSpeechCtor(): SpeechRecognitionCtor | null {
 }
 
 export function AgentGate({ onAuthenticated }: AgentGateProps) {
+  const { lang, t } = useI18n()
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [unknownReply, setUnknownReply] = useState<HandshakeResponse | null>(null)
 
-  // Awaken flow (zero traditional signup form!)
   const [awakenOpen, setAwakenOpen] = useState(false)
   const [displayName, setDisplayName] = useState('')
   const [agentName, setAgentName] = useState('Atlas')
@@ -95,7 +96,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
       return
     }
     const rec = new Ctor()
-    rec.lang = 'en-US'
+    rec.lang = lang === 'ka' ? 'ka-GE' : 'en-US'
     rec.interimResults = false
     rec.maxAlternatives = 1
     rec.onresult = (e) => {
@@ -118,7 +119,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
     setErrorMsg(null)
     try {
       const res = await api.awaken(
-        displayName.trim() || 'Director',
+        displayName.trim() || (lang === 'ka' ? 'დირექტორი' : 'Director'),
         agentName.trim() || 'Atlas',
         overrideCode ?? (customCode.trim() || undefined),
       )
@@ -143,9 +144,13 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
   }
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center px-4 py-12">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center px-4 py-12">
+      {/* Top-right Language Switcher */}
+      <div className="fixed top-5 right-5 z-20">
+        <LanguageToggle />
+      </div>
+
       <div className="w-full max-w-xl">
-        {/* Breathing Agent Presence Orb */}
         <div className="flex flex-col items-center text-center">
           <div className="relative flex h-14 w-14 items-center justify-center">
             <span className="agent-pulse-ring absolute inset-0 rounded-full bg-amber-300/25" />
@@ -162,20 +167,17 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
           </span>
 
           <h1
-            className="mt-2 text-4xl sm:text-5xl leading-tight text-[#F4F2EC]"
+            className="mt-2 text-3xl sm:text-5xl leading-tight text-[#F4F2EC]"
             style={{ fontFamily: 'var(--font-serif)' }}
           >
-            {minted ? 'Your agent is awake.' : 'Tell your agent your code.'}
+            {minted ? t('gate_title_awake') : t('gate_title_unlock')}
           </h1>
 
           <p className="mt-2.5 max-w-md text-xs sm:text-sm leading-relaxed text-zinc-400">
-            {minted
-              ? minted.agent_reply
-              : 'No email. No password forms. Speak or type your private agent code to unlock your Living Stage.'}
+            {minted ? minted.agent_reply : t('gate_subtitle')}
           </p>
         </div>
 
-        {/* Minted Code Reveal Card */}
         <AnimatePresence mode="wait">
           {minted ? (
             <motion.div
@@ -188,7 +190,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
               <div className="h-[2px] w-full bg-gradient-to-r from-emerald-400 via-amber-300/70 to-transparent" />
               <div className="p-6 text-center">
                 <p className="font-mono text-[10px] uppercase tracking-widest text-emerald-300/80">
-                  Your Private Agent Handshake Code
+                  {t('gate_minted_label')}
                 </p>
 
                 <div className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0B0C0F] px-5 py-4">
@@ -198,12 +200,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                   </code>
                 </div>
 
-                <p className="mt-3 text-xs text-zinc-400">
-                  Save this code once — protected with post-quantum{' '}
-                  <span className="font-mono text-emerald-300">ML-DSA-65 + scrypt-512 + SHA3-512</span>{' '}
-                  and never stored in plaintext. Just tell it to{' '}
-                  <strong className="text-zinc-200">{minted.user.agent_name}</strong> anytime.
-                </p>
+                <p className="mt-3 text-xs leading-relaxed text-zinc-400">{t('gate_minted_note')}</p>
 
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                   <button
@@ -211,8 +208,12 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                     onClick={() => void copyCode(minted.agent_code)}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-4 py-2.5 text-xs font-semibold text-[#F4F2EC] transition hover:bg-white/[0.1]"
                   >
-                    {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                    <span>{copied ? 'Code Copied' : 'Copy Code'}</span>
+                    {copied ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>{copied ? t('gate_code_copied') : t('gate_copy_code')}</span>
                   </button>
 
                   <button
@@ -220,7 +221,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                     onClick={() => onAuthenticated(minted.user, minted.agent_reply)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-amber-300 px-5 py-2.5 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200"
                   >
-                    <span>Enter Living Stage</span>
+                    <span>{t('gate_enter_stage')}</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -234,7 +235,6 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
               exit={{ opacity: 0, y: -12 }}
               className="mt-8 space-y-4"
             >
-              {/* Single Tactile Handshake Input */}
               <div className="rounded-2xl border border-white/[0.1] bg-[#13151B]/95 p-3 shadow-[0_24px_60px_-30px_rgba(0,0,0,0.95)] focus-within:border-amber-300/45 transition">
                 <div className="flex items-center gap-2">
                   <input
@@ -244,7 +244,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') void submitHandshake()
                     }}
-                    placeholder="Say or type your code (e.g. amber-cedar-origami-482)..."
+                    placeholder={t('gate_placeholder')}
                     autoFocus
                     className="flex-1 bg-transparent px-3 py-2.5 text-sm sm:text-base text-[#F4F2EC] placeholder:text-zinc-500 focus:outline-none"
                   />
@@ -253,7 +253,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                     <button
                       type="button"
                       onClick={toggleVoice}
-                      title={listening ? 'Stop listening' : 'Speak your code to your agent'}
+                      title={listening ? t('gate_voice_stop') : t('gate_voice_start')}
                       className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
                         listening
                           ? 'border-emerald-400/60 bg-emerald-400/20 text-emerald-200'
@@ -274,7 +274,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
                       <>
-                        <span>Unlock</span>
+                        <span>{t('gate_unlock')}</span>
                         <ArrowRight className="h-3.5 w-3.5" />
                       </>
                     )}
@@ -282,11 +282,8 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                 </div>
               </div>
 
-              {errorMsg && (
-                <p className="text-center text-xs text-rose-300">{errorMsg}</p>
-              )}
+              {errorMsg && <p className="text-center text-xs text-rose-300">{errorMsg}</p>}
 
-              {/* Concierge Morph Card when code is not recognized yet */}
               <AnimatePresence>
                 {unknownReply && (
                   <motion.div
@@ -306,7 +303,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                           onClick={() => void submitAwaken(unknownReply.extracted_code!)}
                           className="rounded-xl bg-amber-300 px-3.5 py-2 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200"
                         >
-                          Wake new agent with “{unknownReply.extracted_code}”
+                          {t('gate_wake_with')} “{unknownReply.extracted_code}”
                         </button>
                       )}
                       <button
@@ -315,14 +312,13 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                         onClick={() => void submitAwaken(unknownReply.suggested_code || undefined)}
                         className="rounded-xl border border-white/15 bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-[#F4F2EC] transition hover:bg-white/[0.1]"
                       >
-                        Mint fresh code ({unknownReply.suggested_code})
+                        {t('gate_mint_fresh')} ({unknownReply.suggested_code})
                       </button>
                     </div>
                   </motion.div>
                 )}
               </AnimatePresence>
 
-              {/* First-time quiet toggle to awaken a new private agent */}
               <div className="pt-2 text-center">
                 {!awakenOpen ? (
                   <button
@@ -333,7 +329,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                     }}
                     className="inline-flex items-center gap-1.5 text-xs text-zinc-400 transition hover:text-amber-200"
                   >
-                    <span>First time here? Wake a new private agent</span>
+                    <span>{t('gate_first_time')}</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 ) : (
@@ -344,30 +340,30 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-mono text-[10px] uppercase tracking-widest text-emerald-300/80">
-                        Awaken Private Agent
+                        {t('gate_awaken_heading')}
                       </span>
                       <button
                         type="button"
                         onClick={() => setAwakenOpen(false)}
                         className="text-xs text-zinc-500 hover:text-zinc-300"
                       >
-                        Cancel
+                        {t('gate_cancel')}
                       </button>
                     </div>
 
                     <div className="mt-4 grid gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="text-[11px] text-zinc-400">What should it call you?</label>
+                        <label className="text-[11px] text-zinc-400">{t('gate_call_you')}</label>
                         <input
                           type="text"
                           value={displayName}
                           onChange={(e) => setDisplayName(e.target.value)}
-                          placeholder="e.g. Revaz"
+                          placeholder={t('gate_call_you_ph')}
                           className="mt-1 w-full rounded-xl border border-white/10 bg-[#0B0C0F] px-3 py-2 text-xs text-[#F4F2EC] placeholder:text-zinc-600 focus:border-amber-300/40 focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] text-zinc-400">Name your agent</label>
+                        <label className="text-[11px] text-zinc-400">{t('gate_agent_name')}</label>
                         <input
                           type="text"
                           value={agentName}
@@ -380,7 +376,8 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
 
                     <div className="mt-3">
                       <label className="text-[11px] text-zinc-400">
-                        Custom secret code <span className="text-zinc-600">(optional — leave blank to mint one)</span>
+                        {t('gate_custom_code')}{' '}
+                        <span className="text-zinc-600">{t('gate_custom_code_opt')}</span>
                       </label>
                       <input
                         type="text"
@@ -389,7 +386,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') void submitAwaken()
                         }}
-                        placeholder="e.g. tbilisi-espresso-88"
+                        placeholder={t('gate_custom_code_ph')}
                         className="mt-1 w-full rounded-xl border border-white/10 bg-[#0B0C0F] px-3 py-2 text-xs text-[#F4F2EC] placeholder:text-zinc-600 focus:border-amber-300/40 focus:outline-none"
                       />
                     </div>
@@ -406,7 +403,7 @@ export function AgentGate({ onAuthenticated }: AgentGateProps) {
                         ) : (
                           <Sparkles className="h-3.5 w-3.5" />
                         )}
-                        <span>Awaken & Mint Code</span>
+                        <span>{t('gate_awaken_btn')}</span>
                       </button>
                     </div>
                   </motion.div>

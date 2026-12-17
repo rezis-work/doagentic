@@ -1,6 +1,7 @@
 import { Flame, Landmark, Sparkles, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import type { TokenWallet } from '../api/client'
+import { useI18n } from '../i18n/LanguageContext'
 
 interface TokenFuelDrawerProps {
   open: boolean
@@ -15,6 +16,7 @@ export function TokenFuelDrawer({
   onClose,
   onRequestRefuel,
 }: TokenFuelDrawerProps) {
+  const { t } = useI18n()
   return (
     <AnimatePresence>
       {open && (
@@ -36,7 +38,7 @@ export function TokenFuelDrawer({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Flame className="h-5 w-5 text-amber-300" />
-                <h2 className="text-lg font-semibold text-[#F4F2EC]">Agent Fuel & Plan</h2>
+                <h2 className="text-lg font-semibold text-[#F4F2EC]">{t('fuel_title')}</h2>
               </div>
               <button
                 type="button"
@@ -49,14 +51,13 @@ export function TokenFuelDrawer({
 
             {wallet && (
               <>
-                {/* Plan & Quota Card */}
                 <div className="mt-5 rounded-2xl border border-white/[0.09] bg-[#161922] p-4">
                   <div className="flex items-center justify-between">
                     <span className="rounded-full border border-amber-300/30 bg-amber-300/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-200">
-                      {wallet.plan_tier} plan
+                      {wallet.plan_tier} · {t('plan_suffix')}
                     </span>
                     <span className="font-mono text-[10px] text-zinc-500">
-                      BOG: {wallet.bog_mode === 'live' ? 'Live' : 'Sandbox'}
+                      {wallet.bog_mode === 'live' ? t('bog_live') : t('bog_sandbox')}
                     </span>
                   </div>
 
@@ -65,7 +66,7 @@ export function TokenFuelDrawer({
                       <p className="font-mono text-2xl font-semibold text-[#F4F2EC]">
                         {wallet.tokens_remaining.toLocaleString()}
                       </p>
-                      <p className="text-[11px] text-zinc-400">tokens remaining</p>
+                      <p className="text-[11px] text-zinc-400">{t('tokens_remaining')}</p>
                     </div>
                     <p className="font-mono text-xs text-zinc-400">
                       {wallet.tokens_used.toLocaleString()} / {wallet.tokens_limit.toLocaleString()}
@@ -94,18 +95,15 @@ export function TokenFuelDrawer({
                     className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#F96302] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#ff741a]"
                   >
                     <Landmark className="h-3.5 w-3.5" />
-                    <span>Refuel Agent via Bank of Georgia (BOG)</span>
+                    <span>{t('refuel_bog_btn')}</span>
                   </button>
-                  <p className="mt-2 text-center text-[11px] text-zinc-500">
-                    Or simply type “buy more tokens” in the Intent Bar!
-                  </p>
+                  <p className="mt-2 text-center text-[11px] text-zinc-500">{t('refuel_hint')}</p>
                 </div>
 
-                {/* Past BOG Orders */}
                 {wallet.orders && wallet.orders.length > 0 && (
                   <div className="mt-5">
                     <p className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-                      Bank of Georgia Orders
+                      {t('bog_orders')}
                     </p>
                     <div className="mt-2 space-y-2">
                       {wallet.orders.slice(0, 5).map((ord) => (
@@ -115,10 +113,10 @@ export function TokenFuelDrawer({
                         >
                           <div>
                             <p className="font-medium text-[#F4F2EC]">
-                              +{ord.tokens_amount.toLocaleString()} tokens ({ord.plan_id})
+                              +{ord.tokens_amount.toLocaleString()} ({ord.plan_id})
                             </p>
                             <p className="font-mono text-[10px] text-zinc-500">
-                              {ord.amount_gel.toFixed(2)} GEL · {ord.provider}
+                              {ord.amount_gel.toFixed(2)} ₾ · {ord.provider}
                             </p>
                           </div>
                           <span
@@ -138,10 +136,9 @@ export function TokenFuelDrawer({
                   </div>
                 )}
 
-                {/* Real OpenAI Token Usage Ledger */}
                 <div className="mt-5 flex-1 overflow-y-auto">
                   <p className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-                    Live Token Ledger (Actual OpenAI Usage)
+                    {t('live_token_ledger')}
                   </p>
                   {wallet.recent_usage && wallet.recent_usage.length > 0 ? (
                     <div className="mt-2 space-y-1.5">
@@ -167,7 +164,7 @@ export function TokenFuelDrawer({
                   ) : (
                     <div className="mt-2 flex items-center gap-2 rounded-xl border border-dashed border-white/10 p-4 text-xs text-zinc-500">
                       <Sparkles className="h-4 w-4 text-amber-300" />
-                      <span>Drop an intent to see live token usage stream here.</span>
+                      <span>{t('ledger_empty')}</span>
                     </div>
                   )}
                 </div>

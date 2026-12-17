@@ -1,5 +1,6 @@
 import { Check, ExternalLink, Search, Star } from 'lucide-react'
 import type { ChoiceCard, Goal, UserDecision } from '../../api/client'
+import { useI18n } from '../../i18n/LanguageContext'
 import { DecisionCardShell } from './DecisionCardShell'
 
 interface Props {
@@ -10,10 +11,11 @@ interface Props {
 }
 
 export function ChoiceCardView({ goal, card, busy, onDecide }: Props) {
+  const { t } = useI18n()
   return (
     <DecisionCardShell
       goal={goal}
-      cardBadge="Pick Winner"
+      cardBadge={t('badge_choice')}
       headline={card.headline}
       agentNote={card.agent_note}
       steeringChips={card.steering_chips ?? []}
@@ -43,7 +45,7 @@ export function ChoiceCardView({ goal, card, busy, onDecide }: Props) {
                   {opt.recommended && (
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-300/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
                       <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />
-                      Top
+                      {t('top_pick')}
                     </span>
                   )}
                 </div>
@@ -67,7 +69,7 @@ export function ChoiceCardView({ goal, card, busy, onDecide }: Props) {
 
                 {opt.tradeoff && (
                   <p className="mt-2.5 border-t border-white/[0.05] pt-2 text-[11px] text-zinc-500">
-                    Tradeoff: {opt.tradeoff}
+                    {t('tradeoff')} {opt.tradeoff}
                   </p>
                 )}
               </div>
@@ -88,13 +90,13 @@ export function ChoiceCardView({ goal, card, busy, onDecide }: Props) {
                       : 'bg-white/[0.08] text-[#F4F2EC] hover:bg-white/[0.15]'
                   }`}
                 >
-                  Pick this
+                  {t('pick_this')}
                 </button>
                 <a
                   href={href}
                   target="_blank"
                   rel="noreferrer"
-                  title={isDirectUrl ? 'Open live source link' : 'Inspect on Google'}
+                  title={isDirectUrl ? t('open_source') : t('inspect_google')}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-zinc-300 transition hover:border-amber-300/40 hover:text-amber-100"
                 >
                   {isDirectUrl ? (

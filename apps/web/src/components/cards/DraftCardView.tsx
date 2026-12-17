@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, Wand2 } from 'lucide-react'
 import type { DraftCard, Goal, UserDecision } from '../../api/client'
+import { useI18n } from '../../i18n/LanguageContext'
 import { DecisionCardShell } from './DecisionCardShell'
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function DraftCardView({ goal, card, busy, onDecide }: Props) {
+  const { t } = useI18n()
   const [body, setBody] = useState(card.body)
   const [copied, setCopied] = useState(false)
 
@@ -32,7 +34,7 @@ export function DraftCardView({ goal, card, busy, onDecide }: Props) {
   return (
     <DecisionCardShell
       goal={goal}
-      cardBadge={`Draft · ${card.draft_kind ?? 'message'}`}
+      cardBadge={`${t('badge_draft')} · ${card.draft_kind ?? 'message'}`}
       headline={card.headline}
       agentNote={card.agent_note}
       steeringChips={card.steering_chips ?? []}
@@ -44,12 +46,12 @@ export function DraftCardView({ goal, card, busy, onDecide }: Props) {
           <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 border-b border-white/[0.06] pb-3 text-xs">
             {card.recipient && (
               <span className="text-zinc-400">
-                To: <strong className="font-medium text-zinc-200">{card.recipient}</strong>
+                {t('to_label')} <strong className="font-medium text-zinc-200">{card.recipient}</strong>
               </span>
             )}
             {card.subject && (
               <span className="text-zinc-400">
-                Subject: <strong className="font-medium text-zinc-200">{card.subject}</strong>
+                {t('subject_label')} <strong className="font-medium text-zinc-200">{card.subject}</strong>
               </span>
             )}
           </div>
@@ -66,7 +68,7 @@ export function DraftCardView({ goal, card, busy, onDecide }: Props) {
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
-              <Wand2 className="h-3 w-3" /> Tone:
+              <Wand2 className="h-3 w-3" /> {t('tone_label')}
             </span>
             {(card.tone_chips ?? []).map((tone) => (
               <button
@@ -88,7 +90,7 @@ export function DraftCardView({ goal, card, busy, onDecide }: Props) {
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-4 py-2 text-xs font-semibold text-[#0B0C0F] transition hover:bg-emerald-300 disabled:opacity-40"
           >
             {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            <span>{copied ? 'Copied & Approved' : 'Approve & Copy'}</span>
+            <span>{copied ? t('copied_approved') : t('approve_copy')}</span>
           </button>
         </div>
       </div>

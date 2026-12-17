@@ -512,6 +512,12 @@ export interface components {
             goal_id?: string | null;
             /** Pending Intent */
             pending_intent?: string | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
         };
         /** AgenticCheckoutResponse */
         AgenticCheckoutResponse: {
@@ -564,6 +570,12 @@ export interface components {
             agent_name: string;
             /** Custom Code */
             custom_code?: string | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
         };
         /** AwakenAgentResponse */
         AwakenAgentResponse: {
@@ -785,6 +797,12 @@ export interface components {
             autonomy: "watch" | "prep" | "handle";
             /** Attachments */
             attachments?: components["schemas"]["AttachmentMeta"][];
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
         };
         /** DraftCardPayload */
         DraftCardPayload: {
@@ -922,6 +940,12 @@ export interface components {
         HandshakeRequest: {
             /** Message */
             message: string;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
         };
         /** HandshakeResponse */
         HandshakeResponse: {

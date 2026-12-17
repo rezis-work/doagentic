@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Bot, Check, Play, User } from 'lucide-react'
 import type { Goal, PlanCard, UserDecision } from '../../api/client'
+import { useI18n } from '../../i18n/LanguageContext'
 import { DecisionCardShell } from './DecisionCardShell'
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function PlanCardView({ goal, card, busy, onDecide }: Props) {
+  const { t } = useI18n()
   const [enabledIds, setEnabledIds] = useState<string[]>(() =>
     card.steps.filter((s) => s.enabled !== false).map((s) => s.id),
   )
@@ -22,7 +24,7 @@ export function PlanCardView({ goal, card, busy, onDecide }: Props) {
   return (
     <DecisionCardShell
       goal={goal}
-      cardBadge="Action Plan"
+      cardBadge={t('badge_plan')}
       headline={card.headline}
       agentNote={card.agent_note}
       steeringChips={card.steering_chips ?? []}
@@ -65,7 +67,7 @@ export function PlanCardView({ goal, card, busy, onDecide }: Props) {
                     }`}
                   >
                     {step.owner === 'agent' ? <Bot className="h-2.5 w-2.5" /> : <User className="h-2.5 w-2.5" />}
-                    {step.owner === 'agent' ? 'Agent' : 'You'}
+                    {step.owner === 'agent' ? t('owner_agent') : t('owner_you')}
                   </span>
                   {step.eta && <span className="font-mono text-[11px] text-zinc-500">{step.eta}</span>}
                 </div>
@@ -76,9 +78,9 @@ export function PlanCardView({ goal, card, busy, onDecide }: Props) {
         })}
       </div>
 
-      <div className="mt-4 flex items-center justify-between">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-zinc-500">
-          {enabledIds.length} of {card.steps.length} steps active — tap any step to prune
+          {enabledIds.length}/{card.steps.length} {t('plan_active_hint')}
         </span>
         <button
           type="button"
@@ -92,7 +94,7 @@ export function PlanCardView({ goal, card, busy, onDecide }: Props) {
           className="inline-flex items-center gap-1.5 rounded-lg bg-amber-300 px-4 py-2 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200 disabled:opacity-40"
         >
           <Play className="h-3.5 w-3.5 fill-current" />
-          <span>Greenlight Plan</span>
+          <span>{t('greenlight_plan')}</span>
         </button>
       </div>
     </DecisionCardShell>

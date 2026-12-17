@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Brain, Clock, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import type { Goal, UserDecision } from '../../api/client'
+import { useI18n } from '../../i18n/LanguageContext'
 
 interface DecisionCardShellProps {
   goal: Goal
@@ -24,6 +25,7 @@ export function DecisionCardShell({
   onDecide,
   children,
 }: DecisionCardShellProps) {
+  const { t } = useI18n()
   const [nudgeOpen, setNudgeOpen] = useState(false)
   const [nudgeText, setNudgeText] = useState('')
   const [showMemories, setShowMemories] = useState(false)
@@ -66,7 +68,9 @@ export function DecisionCardShell({
               className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/25 bg-violet-400/10 px-2.5 py-0.5 text-[11px] font-medium text-violet-200 transition hover:bg-violet-400/20"
             >
               <Brain className="h-3 w-3" />
-              <span>Used {goal.recalled_memories.length} memory</span>
+              <span>
+                {goal.recalled_memories.length} {t('used_memory')}
+              </span>
             </button>
           )}
         </div>
@@ -80,7 +84,7 @@ export function DecisionCardShell({
               className="mt-2.5 rounded-xl border border-violet-400/15 bg-violet-500/[0.06] px-3.5 py-2.5 text-xs text-violet-200/90"
             >
               <p className="mb-1 font-mono text-[10px] uppercase tracking-wider text-violet-300/70">
-                Recalled from pgvector memory
+                {t('recalled_from')}
               </p>
               <ul className="space-y-1">
                 {goal.recalled_memories.map((m, idx) => (
@@ -129,7 +133,7 @@ export function DecisionCardShell({
                 }`}
               >
                 <SlidersHorizontal className="h-3 w-3" />
-                <span>Nudge</span>
+                <span>{t('nudge')}</span>
               </button>
             </div>
 
@@ -138,21 +142,19 @@ export function DecisionCardShell({
                 type="button"
                 disabled={busy}
                 onClick={() => onDecide({ action: 'defer' })}
-                title="Defer for later"
                 className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-zinc-400 transition hover:bg-white/[0.05] hover:text-zinc-200 disabled:opacity-40"
               >
                 <Clock className="h-3.5 w-3.5" />
-                <span>Later</span>
+                <span>{t('later')}</span>
               </button>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => onDecide({ action: 'drop' })}
-                title="Drop this goal"
                 className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-300 disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Drop</span>
+                <span>{t('drop')}</span>
               </button>
             </div>
           </div>
@@ -172,7 +174,7 @@ export function DecisionCardShell({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') submitNudge()
                   }}
-                  placeholder="One-line steer (e.g. 'under $60', 'make it friendlier', 'give me 3 options instead')..."
+                  placeholder={t('nudge_ph')}
                   className="flex-1 rounded-xl border border-white/10 bg-[#0B0C0F] px-3.5 py-2 text-xs text-[#F4F2EC] placeholder:text-zinc-500 focus:border-amber-300/40 focus:outline-none"
                   autoFocus
                 />
@@ -182,7 +184,7 @@ export function DecisionCardShell({
                   disabled={!nudgeText.trim() || busy}
                   className="rounded-xl bg-amber-300 px-3.5 py-2 text-xs font-semibold text-[#0B0C0F] transition hover:bg-amber-200 disabled:opacity-40"
                 >
-                  Steer
+                  {t('steer')}
                 </button>
               </motion.div>
             )}

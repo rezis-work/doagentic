@@ -1,6 +1,7 @@
 import { Brain, Trash2, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import type { MemoryItem } from '../api/client'
+import { useI18n } from '../i18n/LanguageContext'
 
 interface MemoryDrawerProps {
   open: boolean
@@ -10,6 +11,7 @@ interface MemoryDrawerProps {
 }
 
 export function MemoryDrawer({ open, memories, onClose, onDelete }: MemoryDrawerProps) {
+  const { t } = useI18n()
   return (
     <AnimatePresence>
       {open && (
@@ -31,7 +33,7 @@ export function MemoryDrawer({ open, memories, onClose, onDelete }: MemoryDrawer
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Brain className="h-5 w-5 text-violet-300" />
-                <h2 className="text-lg font-semibold text-[#F4F2EC]">Agent Memory</h2>
+                <h2 className="text-lg font-semibold text-[#F4F2EC]">{t('agent_memory')}</h2>
               </div>
               <button
                 type="button"
@@ -41,15 +43,12 @@ export function MemoryDrawer({ open, memories, onClose, onDelete }: MemoryDrawer
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              Stored as semantic embeddings in <span className="font-mono text-violet-300">pgvector</span>.
-              Every tap and steer teaches your agent so you direct it less over time.
-            </p>
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">{t('memory_desc')}</p>
 
             <div className="mt-5 flex-1 space-y-2.5 overflow-y-auto">
               {memories.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-zinc-500">
-                  No preferences learned yet. Pick options or steer a card and your agent will remember what you like.
+                  {t('memory_empty')}
                 </div>
               ) : (
                 memories.map((m) => (
@@ -66,7 +65,6 @@ export function MemoryDrawer({ open, memories, onClose, onDelete }: MemoryDrawer
                     <button
                       type="button"
                       onClick={() => onDelete(m.id)}
-                      title="Forget this preference"
                       className="rounded-md p-1 text-zinc-500 hover:bg-rose-500/10 hover:text-rose-300"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
