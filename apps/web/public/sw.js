@@ -1,4 +1,4 @@
-const CACHE_NAME = 'do-agentic-shell-v2'
+const CACHE_NAME = 'do-agentic-shell-v3'
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -103,19 +103,29 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/?view=calendar'
+  const rawUrl = (event.notification.data && event.notification.data.url) || '/?view=calendar'
+  const fullUrl = new URL(rawUrl, self.location.origin).href
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientsList) => {
       for (const client of clientsList) {
         if (client.url.startsWith(self.location.origin)) {
-          if ('navigate' in client) {
-            client.navigate(targetUrl).catch(() => {})
+          try {
+            if ('navigate' in client) {
+              await client.navigate(fullUrl)
+            }
+          } catch {
+            // Focus even if navigate is disallowed by iOS PWA
           }
-          return client.focus()
+          if ('focus' in client) {
+            return client.focus()
+          }
+          return
         }
       }
-      return self.clients.openWindow(targetUrl)
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(fullUrl)
+      }
     }),
   )
 })

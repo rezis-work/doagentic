@@ -6,6 +6,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 from app.agent.graph import resolve_lang
+from app.auth.security import WORDS
 from app.config import get_settings
 
 logger = logging.getLogger("do-agentic.voice")
@@ -69,8 +70,10 @@ async def transcribe_audio_bilingual(
                 "file": (filename, data, ct),
                 "prompt": prompt,
             }
-            # Only pin language when user explicitly selected Georgian UI; otherwise auto-detect EN/KA!
-            if hint_lang == "ka":
+            # Only pin language for Stage tasks when user explicitly chose Georgian UI.
+            # For Auth, ALWAYS allow bilingual auto-detect so users can speak Georgian intros
+            # with English codes ("ჩემი კოდია amber cedar origami 4820") OR pure Georgian codes ("თბილისი 2026")!
+            if hint_lang == "ka" and context != "auth":
                 kwargs["language"] = "ka"
             resp = await client.audio.transcriptions.create(**kwargs)
             text = (getattr(resp, "text", "") or "").strip()
@@ -87,10 +90,9 @@ class SpokenAuthExtraction(BaseModel):
     candidate_codes: list[str] = Field(
         default_factory=list,
         description=(
-            "Up to 4 normalized secret code candidates extracted from speech. "
-            "Convert spoken spaces to hyphens (e.g. 'amber cedar origami 48 20' -> 'amber-cedar-origami-4820'), "
-            "convert spoken Georgian/English numbers to digits, keep Georgian custom codes intact, "
-            "and also include a raw lowercase joined version."
+            "Up to 8 normalized secret code candidates extracted from speech (most likely first). "
+            "Include: (1) hyphenated words+digits, (2) homophone-snapped version if words sound like the built-in wordlist, "
+            "(3) Georgian<->Latin transliterated variant if mixed script, (4) joined digits/short tokens."
         ),
     )
     spoken_name: str | None = Field(default=None, description="Name if the speaker introduced themselves")
@@ -107,21 +109,30 @@ class VoiceGateDecision(BaseModel):
 
 
 async def extract_spoken_code_candidates(transcript: str, lang: str) -> SpokenAuthExtraction:
-    """Use gpt-4o-mini to cleanly extract spoken secret codes from Georgian or English speech."""
+    """Use gpt-4o-mini to accurately extract spoken secret codes from Georgian or English speech."""
     cfg = get_settings()
     if not cfg.openai_api_key or not transcript.strip():
         return SpokenAuthExtraction(candidate_codes=[], intent="unclear")
 
+    wordlist_hint = ", ".join(WORDS)
     prompt = f"""You are an AI Voice Authentication parser for `do.`.
 The user spoke into the microphone to unlock their private AI agent.
 Spoken transcript ({lang}): "{transcript}"
 
-Extract every plausible secret access code the speaker said:
-- Codes are often 3 words + 4 digits joined by hyphens like `amber-cedar-origami-4820` OR a custom phrase/word+digits in English or Georgian (e.g. `tbilisi-2026`, `ჩემი-კოდი-2026`, `mysecret123`).
-- Speech recognition often splits digits (`48 20` -> `4820`) or omits hyphens (`amber cedar origami 4820` -> `amber-cedar-origami-4820`) or spells Georgian/English digits as words (`ორი ათას ოცდაექვსი` -> `2026`, `four eight two zero` -> `4820`).
-- Strip filler greetings ("hello", "hey atlas", "my code is", "unlock", "გამარჯობა", "ატლას", "ჩემი კოდია", "ჩემი კოდი არის", "გახსენი").
-- Return up to 4 clean candidate codes in `candidate_codes` (most likely first).
-- If the transcript is just noise or has no code at all, return empty `candidate_codes` and `intent: "unclear"`."""
+Built-in auto-minted code vocabulary (3 words + 4 digits like `amber-cedar-origami-4820`):
+[{wordlist_hint}]
+
+Extract up to 8 plausible secret access code candidates (MOST LIKELY FIRST):
+1. Strip filler greetings/intros in English or Georgian ("hello", "hey atlas", "please unlock", "my code is", "my secret code is", "გამარჯობა", "ატლას", "ჩემი კოდია", "ჩემი საიდუმლო კოდი არის", "გახსენი").
+2. Convert spoken spaces to hyphens and join split digits/alphanumerics:
+   - "amber cedar origami 48 20" -> "amber-cedar-origami-4820"
+   - "tbilisi sunrise 75 66" -> "tbilisi-sunrise-7566"
+   - "ორი ათას ოცდაექვსი" -> "2026"
+   - "four eight two zero" -> "4820"
+3. HOMOPHONE & PHONETIC SNAPPING: If the speaker clearly said a 3-word + 4-digit code whose words sound like the built-in vocabulary above (e.g. "seeder"/"cider"/"სიდარ" -> "cedar", "breathe" -> "breeze", "stage" -> "sage", "ლანტერნ" -> "lantern", "ამბერ" -> "amber"), include the snapped vocabulary candidate FIRST, AND also include the literal spoken words as another candidate!
+4. GEORGIAN <-> LATIN TRANSLITERATION: If the user spoke a Georgian word + number (e.g. "თბილისი 2026") OR spoke Latin words that were transcribed in Georgian (or vice versa), include BOTH the Georgian script candidate ("თბილისი-2026") AND the Latin candidate ("tbilisi-2026")!
+5. If the user spoke a single joined word+digits (e.g. "tbilisi2026" or "rezi1234"), include both "tbilisi2026" and "tbilisi-2026".
+6. If the transcript is just noise or has no code at all, return empty `candidate_codes` and `intent: "unclear"`."""
 
     try:
         llm = ChatOpenAI(

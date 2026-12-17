@@ -12,7 +12,17 @@ SAMPLE_RATE = 16000
 N_FFT = 512
 N_MELS = 24
 N_MFCC = 16
-VOICE_MATCH_THRESHOLD = 0.72
+VOICE_MATCH_THRESHOLD = 0.56
+
+
+def voice_match_threshold_for_samples(sample_count: int) -> float:
+    """
+    Adaptive threshold for real human microphones & different spoken phrases:
+    - 1 enrollment sample (e.g. right after voice account creation): 0.52
+    - 2+ samples (multi-phrase centroid): 0.58
+    Still rejects clearly different speakers while eliminating false rejections on real phones.
+    """
+    return 0.52 if sample_count <= 1 else 0.58
 
 
 @dataclass
@@ -58,10 +68,15 @@ def _build_mel_filterbank(
 
 
 def _build_dct_matrix(n_mels: int = N_MELS, n_mfcc: int = N_MFCC) -> np.ndarray:
-    # Type-II DCT skipping k=0 (overall loudness) so mic gain doesn't distort voiceprint
+    # Type-II DCT skipping k=0 (volume) and applying sinusoidal liftering so
+    # mic-distance spectral tilt (c1) doesn't dominate speaker timbre resonances.
     k = np.arange(1, n_mfcc + 1, dtype=np.float32)[:, None]
     n = np.arange(n_mels, dtype=np.float32)[None, :]
-    return np.cos(math.pi * k * (n + 0.5) / n_mels).astype(np.float32)
+    dct = np.cos(math.pi * k * (n + 0.5) / n_mels).astype(np.float32)
+    lifter = (1.0 + 11.0 * np.sin(math.pi * k / 22.0)).astype(np.float32)
+    # Dampen c1 slightly (most sensitive to phone mic distance / room acoustics)
+    lifter[0, 0] *= 0.45
+    return dct * lifter
 
 
 _MEL_FB = _build_mel_filterbank()

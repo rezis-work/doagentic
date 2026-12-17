@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -35,6 +36,7 @@ from app.auth.voiceprint import (
     VOICE_MATCH_THRESHOLD,
     compare_voiceprints,
     extract_voiceprint,
+    voice_match_threshold_for_samples,
 )
 from app.billing.bog import bog_client
 from app.billing.plans import TOKEN_PACKS, is_billing_intent, pack_to_dict
@@ -398,13 +400,72 @@ async def auth_handshake(payload: HandshakeRequest, request: Request) -> Handsha
     )
 
 
-async def _find_user_by_candidate_codes(candidates: list[str]) -> tuple[dict[str, Any] | None, str | None]:
+_KA_TO_LATIN = {
+    "ა": "a", "ბ": "b", "გ": "g", "დ": "d", "ე": "e", "ვ": "v", "ზ": "z",
+    "თ": "t", "ი": "i", "კ": "k", "ლ": "l", "მ": "m", "ნ": "n", "ო": "o",
+    "პ": "p", "ჟ": "zh", "რ": "r", "ს": "s", "ტ": "t", "უ": "u", "ფ": "f",
+    "ქ": "k", "ღ": "gh", "ყ": "q", "შ": "sh", "ჩ": "ch", "ც": "ts", "ძ": "dz",
+    "წ": "ts", "ჭ": "ch", "ხ": "kh", "ჯ": "j", "ჰ": "h",
+}
+
+
+def _translit_ka_to_latin(text: str) -> str:
+    return "".join(_KA_TO_LATIN.get(ch, ch) for ch in text)
+
+
+def _expand_code_candidates(candidates: list[str]) -> list[str]:
+    """
+    Deterministically expand spoken code candidates into mechanical spacing/hyphen/script variants
+    before exact cryptographic PQ lookup (HMAC-SHA3-512 + scrypt-512).
+    Handles:
+      - 'tbilisi2026' <-> 'tbilisi-2026'
+      - 'tbilisi-voice-13-e-1' -> 'tbilisi-voice-13e1'
+      - 'amber-cedar-origami-48-20' -> 'amber-cedar-origami-4820'
+      - 'თბილისი-2026' -> 'tbilisi-2026'
+    """
+    out: list[str] = []
     seen: set[str] = set()
+
+    def push(val: str) -> None:
+        n = normalize_agent_code(val)
+        if len(n) >= 4 and n not in seen:
+            seen.add(n)
+            out.append(n)
+
     for raw in candidates:
-        norm = normalize_agent_code(raw)
-        if len(norm) < 4 or norm in seen:
+        base = normalize_agent_code(raw)
+        if len(base) < 4:
             continue
-        seen.add(norm)
+        push(base)
+        # Split letter/digit boundary: tbilisi2026 -> tbilisi-2026
+        split_ld = re.sub(r"([a-z\u10d0-\u10fa])([0-9])", r"\1-\2", base)
+        split_ld = re.sub(r"([0-9])([a-z\u10d0-\u10fa])", r"\1-\2", split_ld)
+        push(split_ld)
+        # Join trailing short digit/alphanumeric segments: 48-20 -> 4820, 13-e-1 -> 13e1
+        parts = base.split("-")
+        if len(parts) >= 2:
+            # Collapse runs of numeric or 1-2 char tokens at the end
+            tail_idx = len(parts)
+            while tail_idx > 1 and (parts[tail_idx - 1].isdigit() or len(parts[tail_idx - 1]) <= 2):
+                tail_idx -= 1
+            if tail_idx < len(parts) - 1:
+                joined_tail = parts[:tail_idx] + ["".join(parts[tail_idx:])]
+                push("-".join(joined_tail))
+            # Join letter-digit hyphen at the very end: tbilisi-2026 -> tbilisi2026
+            if parts[-1].isdigit():
+                push("-".join(parts[:-2] + [parts[-2] + parts[-1]]) if len(parts) >= 2 else base)
+        # Strip all hyphens
+        push(base.replace("-", ""))
+        # Georgian Mkhedruli -> Latin romanization
+        if any("\u10d0" <= ch <= "\u10fa" for ch in base):
+            lat = _translit_ka_to_latin(base)
+            push(lat)
+            push(lat.replace("-", ""))
+    return out[:28]
+
+
+async def _find_user_by_candidate_codes(candidates: list[str]) -> tuple[dict[str, Any] | None, str | None]:
+    for norm in _expand_code_candidates(candidates):
         lookup = code_lookup_digest(norm)
         record = await db.get_user_record_by_code_lookup(lookup)
         if not record:
@@ -459,7 +520,7 @@ async def auth_voice_handshake(
         )
 
     # Layer 1 Cache: identical audio clip -> skip OpenAI transcription & DSP completely
-    audio_cache_key = f"vauth:aud:{hint_lang}:{sha3_key(data)}"
+    audio_cache_key = f"vauth2:aud:{hint_lang}:{sha3_key(data)}"
     cached_audio = await guard_cache.cache_get(audio_cache_key)
     cache_hit = False
 
@@ -516,13 +577,13 @@ async def auth_voice_handshake(
         )
 
     # Layer 2 Cache: AI spoken-code extraction keyed by transcript hash
-    ext_cache_key = f"vauth:ext:{sha3_key(transcript.lower())}"
+    ext_cache_key = f"vauth2:ext:{sha3_key(transcript.lower())}"
     cached_ext = await guard_cache.cache_get(ext_cache_key)
     if cached_ext is not None:
         candidate_codes: list[str] = list(cached_ext.get("candidate_codes") or [])
     else:
         extraction = await extract_spoken_code_candidates(transcript, resp_lang)
-        candidate_codes = list(extraction.candidate_codes[:4])
+        candidate_codes = list(extraction.candidate_codes[:8])
         await guard_cache.cache_set(
             ext_cache_key,
             {"candidate_codes": candidate_codes, "intent": extraction.intent},
@@ -535,6 +596,7 @@ async def auth_voice_handshake(
 
     if record and matched_code:
         enrolled_samples = await db.get_user_voiceprint_samples(record["id"])
+        threshold = voice_match_threshold_for_samples(len(enrolled_samples))
         voice_score: float | None = None
         voice_status: str = "unavailable"
 
@@ -545,13 +607,13 @@ async def auth_voice_handshake(
                 voice_score = 1.0
             else:
                 voice_score = compare_voiceprints(enrolled_samples, probe_vector)
-                voice_status = "verified" if voice_score >= VOICE_MATCH_THRESHOLD else "mismatch"
+                voice_status = "verified" if voice_score >= threshold else "mismatch"
 
         decision = await ai_decide_voice_login(
             code_verified=True,
             voice_match_status=voice_status,  # type: ignore[arg-type]
             voice_score=voice_score,
-            threshold=VOICE_MATCH_THRESHOLD,
+            threshold=threshold,
             transcript=transcript,
             lang="ka" if resp_lang == "ka" else "en",
             display_name=record["display_name"],

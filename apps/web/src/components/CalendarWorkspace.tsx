@@ -191,9 +191,21 @@ export function CalendarWorkspace({
       setDeviceSubscribed(true)
       setSubsCount(status.subscriptions_count)
       setPushSupport(detectPushSupport())
-      const testRes = await api.sendTestPush()
-      setTestNotice(testRes.message)
-      setTimeout(() => setTestNotice(null), 5000)
+      try {
+        const testRes = await api.sendTestPush()
+        if (testRes.sent > 0) {
+          setTestNotice(testRes.message)
+          setTimeout(() => setTestNotice(null), 5000)
+        } else if (testRes.failed > 0) {
+          setErrorMsg(
+            lang === 'ka'
+              ? 'მოწყობილობა დაკავშირდა, მაგრამ ტესტ-შეტყობინება ვერ გაიგზავნა — სცადე ტესტ Push თავიდან.'
+              : 'Device linked, but test push failed — try tapping Test push again.',
+          )
+        }
+      } catch {
+        // Subscription already succeeded
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not enable push alerts')
       setPushSupport(detectPushSupport())

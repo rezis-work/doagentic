@@ -6,6 +6,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
 
 from app.db.postgres import db
@@ -42,6 +43,7 @@ class PushService:
 
     def _send_one_sync(self, sub: dict[str, Any], payload_str: str) -> tuple[bool, int]:
         try:
+            vapid_key = Vapid.from_pem(self.private_pem.encode("utf-8"))
             resp = webpush(
                 subscription_info={
                     "endpoint": sub["endpoint"],
@@ -51,7 +53,7 @@ class PushService:
                     },
                 },
                 data=payload_str,
-                vapid_private_key=self.private_pem,
+                vapid_private_key=vapid_key,
                 vapid_claims={"sub": self.subject},
                 ttl=3600,
                 timeout=12,
