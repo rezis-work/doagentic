@@ -11,6 +11,7 @@ import {
   LogOut,
   RotateCcw,
   Sparkles,
+  StickyNote,
   X,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
@@ -26,6 +27,7 @@ import {
   type CalendarPrefs,
   type Goal,
   type MemoryItem,
+  type QuickNote,
   type TokenWallet,
   type UserDecision,
   type UserProfile,
@@ -37,6 +39,7 @@ import { InstallPwaBanner } from './components/InstallPwaBanner'
 import { IntentBar } from './components/IntentBar'
 import { MemoryDrawer } from './components/MemoryDrawer'
 import { MissionWorkspace } from './components/MissionWorkspace'
+import { NotesWorkspace } from './components/NotesWorkspace'
 import { OutcomeDossier } from './components/OutcomeDossier'
 import { PulseRail } from './components/PulseRail'
 import { TokenFuelDrawer } from './components/TokenFuelDrawer'
@@ -57,12 +60,21 @@ export function App() {
   const [wallet, setWallet] = useState<TokenWallet | null>(null)
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([])
   const [calendarPrefs, setCalendarPrefs] = useState<CalendarPrefs | null>(null)
+  const [notes, setNotes] = useState<QuickNote[]>([])
   const [storageMode, setStorageMode] = useState<'tigris' | 'local'>('local')
   const [connected, setConnected] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [stageError, setStageError] = useState<string | null>(null)
   const [busyGoalIds, setBusyGoalIds] = useState<Record<string, boolean>>({})
   const [memoryOpen, setMemoryOpen] = useState(false)
   const [fuelOpen, setFuelOpen] = useState(false)
+  const [notesOpen, setNotesOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('view') === 'notes'
+    } catch {
+      return false
+    }
+  })
   const [calendarOpen, setCalendarOpen] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get('view') === 'calendar'
@@ -107,9 +119,12 @@ export function App() {
     setWallet(null)
     setCalendarEvents([])
     setCalendarPrefs(null)
+    setNotes([])
+    setStageError(null)
     setConnected(false)
     setActiveDossierId(null)
     setCalendarOpen(false)
+    setNotesOpen(false)
     setRecentHandledBanner(null)
     setBusyGoalIds({})
     prevStatusRef.current = {}
@@ -157,6 +172,7 @@ export function App() {
 
   const loadSnapshot = useCallback(async () => {
     setLoading(true)
+    setStageError(null)
     try {
       const snap = await api.getStage()
       setGoals(snap.goals)
@@ -168,6 +184,7 @@ export function App() {
       setWallet(snap.wallet)
       setCalendarEvents(snap.calendar_events || [])
       setCalendarPrefs(snap.calendar_prefs || null)
+      setNotes(snap.notes || [])
       setStorageMode(snap.storage_mode)
     } catch (err) {
       if (err instanceof UnauthorizedError) {
@@ -176,6 +193,7 @@ export function App() {
         resetWorkspaceState()
       } else {
         console.error('Failed to load stage snapshot', err)
+        setStageError(err instanceof Error ? err.message : 'Failed to load stage')
       }
     } finally {
       setLoading(false)
@@ -255,6 +273,15 @@ export function App() {
         }
         if (data.events) setCalendarEvents(data.events)
         if (data.prefs) setCalendarPrefs(data.prefs)
+      } catch {
+        // ignore
+      }
+    })
+
+    es.addEventListener('notes.updated', (e) => {
+      try {
+        const data = JSON.parse((e as MessageEvent).data) as { notes?: QuickNote[] }
+        if (data.notes) setNotes(data.notes)
       } catch {
         // ignore
       }
@@ -355,6 +382,7 @@ export function App() {
   ) => {
     setActiveDossierId(null)
     setCalendarOpen(false)
+    setNotesOpen(false)
     setMobileTab('stage')
     const created = await api.createGoal(rawIntent, autonomy, attachments)
     upsertGoal(created)
@@ -458,6 +486,7 @@ export function App() {
               onClick={() => {
                 setActiveDossierId(null)
                 setCalendarOpen(false)
+                setNotesOpen(false)
                 setMobileTab('stage')
               }}
               className="shrink-0 text-2xl tracking-tight text-[#F4F2EC] sm:text-3xl"
@@ -490,11 +519,38 @@ export function App() {
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <LanguageToggle />
 
+            {/* Quick Notes Toggle (1 tap on both mobile and desktop) */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDossierId(null)
+                setCalendarOpen(false)
+                const next = !notesOpen
+                setNotesOpen(next)
+                setMobileTab('stage')
+              }}
+              aria-label={t('notes')}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition sm:px-3 ${
+                notesOpen
+                  ? 'border-amber-300/50 bg-amber-300/18 text-amber-100'
+                  : 'border-white/[0.1] bg-white/[0.03] text-zinc-200 hover:border-amber-300/35 hover:text-amber-100'
+              }`}
+            >
+              <StickyNote className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span className="hidden sm:inline">{t('notes')}</span>
+              {notes.length > 0 && (
+                <span className="rounded-full bg-amber-300/20 px-1.5 py-0.2 font-mono text-[10px] text-amber-200">
+                  {notes.length}
+                </span>
+              )}
+            </button>
+
             {/* Desktop/Tablet Agentic Calendar Toggle (mobile also has Calendar in bottom dock) */}
             <button
               type="button"
               onClick={() => {
                 setActiveDossierId(null)
+                setNotesOpen(false)
                 const next = !calendarOpen
                 setCalendarOpen(next)
                 setMobileTab(next ? 'calendar' : 'stage')
@@ -582,6 +638,7 @@ export function App() {
                 type="button"
                 onClick={() => {
                   setCalendarOpen(true)
+                  setNotesOpen(false)
                   setMobileTab('calendar')
                   setActiveDossierId(null)
                   setLiveReminderToast(null)
@@ -679,10 +736,39 @@ export function App() {
           )}
         </AnimatePresence>
 
+        {/* Stage Sync Retry Banner (never silently show an empty stage if API hiccups) */}
+        {stageError && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-400/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-100 sm:px-4">
+            <span className="min-w-0 flex-1 break-words">
+              {t('stage_sync_error')} ({stageError})
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadSnapshot()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-rose-400/25 px-3 py-1 font-medium text-rose-100 transition hover:bg-rose-400/35"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>{t('retry_sync')}</span>
+            </button>
+          </div>
+        )}
+
         {/* Main Living Stage Grid */}
         <main className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 sm:gap-6 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_330px]">
-          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab === 'handled' && !selectedDossier && !calendarOpen ? 'hidden lg:block' : ''}`}>
-            {calendarOpen ? (
+          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab === 'handled' && !selectedDossier && !calendarOpen && !notesOpen ? 'hidden lg:block' : ''}`}>
+            {notesOpen ? (
+              <NotesWorkspace
+                notes={notes}
+                onNotesChange={setNotes}
+                onBack={() => {
+                  setNotesOpen(false)
+                  setMobileTab('stage')
+                }}
+                onSendToAgent={(intent) => {
+                  void handleDropIntent(intent, 'prep', [])
+                }}
+              />
+            ) : calendarOpen ? (
               <CalendarWorkspace
                 events={calendarEvents}
                 prefs={calendarPrefs}
@@ -865,7 +951,7 @@ export function App() {
           </section>
 
           {/* Right Rail: Quiet Handled Index, Live Pulse & Deferred */}
-          <div className={`min-w-0 ${mobileTab !== 'handled' || Boolean(selectedDossier) || calendarOpen ? 'hidden lg:block' : 'block'}`}>
+          <div className={`min-w-0 ${mobileTab !== 'handled' || Boolean(selectedDossier) || calendarOpen || notesOpen ? 'hidden lg:block' : 'block'}`}>
             <PulseRail
               key={mobileTab}
               initialTab="handled"
@@ -876,12 +962,14 @@ export function App() {
               onOpenDossier={(id) => {
                 setActiveDossierId(id)
                 setCalendarOpen(false)
+                setNotesOpen(false)
                 setRecentHandledBanner(null)
                 setMobileTab('stage')
               }}
               onReopen={(id) => {
                 void handleReopen(id)
                 setCalendarOpen(false)
+                setNotesOpen(false)
                 setMobileTab('stage')
               }}
               onDelete={(id) => void handleDeleteGoal(id)}
@@ -901,10 +989,11 @@ export function App() {
             onClick={() => {
               setMobileTab('stage')
               setCalendarOpen(false)
+              setNotesOpen(false)
               setActiveDossierId(null)
             }}
             className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
-              mobileTab === 'stage' && !selectedDossier && !calendarOpen
+              mobileTab === 'stage' && !selectedDossier && !calendarOpen && !notesOpen
                 ? 'bg-amber-300/12 text-amber-200'
                 : 'text-zinc-400'
             }`}
@@ -922,6 +1011,7 @@ export function App() {
             type="button"
             onClick={() => {
               setActiveDossierId(null)
+              setNotesOpen(false)
               setCalendarOpen(true)
               setMobileTab('calendar')
             }}
@@ -949,6 +1039,7 @@ export function App() {
               onTranscript={async (spoken) => {
                 setMobileTab('stage')
                 setCalendarOpen(false)
+                setNotesOpen(false)
                 setActiveDossierId(null)
                 await handleDropIntent(spoken, 'prep', [])
               }}
@@ -964,10 +1055,11 @@ export function App() {
             onClick={() => {
               setActiveDossierId(null)
               setCalendarOpen(false)
+              setNotesOpen(false)
               setMobileTab('handled')
             }}
             className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
-              mobileTab === 'handled' && !calendarOpen
+              mobileTab === 'handled' && !calendarOpen && !notesOpen
                 ? 'bg-emerald-400/12 text-emerald-200'
                 : 'text-zinc-400'
             }`}

@@ -54,6 +54,7 @@ from app.calendar.scheduler import calendar_reminder_loop
 from app.config import get_settings
 from app.db.postgres import db
 from app.events.bus import event_bus
+from app.notes.beautifier import beautify_quick_note
 from app.push.webpush import push_service
 from app.voice.transcribe import (
     ai_decide_voice_login,
@@ -79,12 +80,14 @@ from app.schemas.models import (
     CalendarPrefs,
     CalendarSnapshotResponse,
     CreateGoalRequest,
+    CreateNoteRequest,
     FinalArtifact,
     FollowUpSuggestion,
     GoalResponse,
     HandshakeRequest,
     HandshakeResponse,
     HealthResponse,
+    NotesListResponse,
     PaymentOrderSummary,
     PromptKnockRequest,
     PromptKnockResponse,
@@ -95,6 +98,7 @@ from app.schemas.models import (
     PushSubscribeRequest,
     PushTestResponse,
     PushUnsubscribeRequest,
+    QuickNote,
     RotateCodeRequest,
     RotateCodeResponse,
     StageSnapshotResponse,
@@ -103,6 +107,7 @@ from app.schemas.models import (
     UpdateAutonomyRequest,
     UpdateCalendarEventRequest,
     UpdateCalendarPrefsRequest,
+    UpdateNoteRequest,
     UpdateSecretPromptRequest,
     UpdateSecretPromptResponse,
     UserDecisionRequest,
@@ -1753,6 +1758,7 @@ async def get_stage(user: UserProfile = Depends(get_current_user)) -> StageSnaps
     wallet = await db.get_token_wallet(user.id)
     calendar_events = await db.list_calendar_events(user.id)
     calendar_prefs = await db.get_or_create_calendar_prefs(user.id)
+    notes = await db.list_notes(user.id)
     return StageSnapshotResponse(
         goals=goals,
         activities=activities,
@@ -1760,6 +1766,7 @@ async def get_stage(user: UserProfile = Depends(get_current_user)) -> StageSnaps
         wallet=wallet,
         calendar_events=calendar_events,
         calendar_prefs=calendar_prefs,
+        notes=notes,
         storage_mode=storage.mode,  # type: ignore[arg-type]
     )
 
@@ -2595,6 +2602,182 @@ async def send_test_push(
         f"გაიგზავნა {sent} მოწყობილობაზე" if lang == "ka" else f"Dispatched to {sent} device(s)"
     )
     return PushTestResponse(sent=sent, failed=failed, message=msg)
+
+
+# ---------- Agentic Quick Notes ----------
+
+
+@app.get("/api/notes", response_model=NotesListResponse)
+async def list_notes(user: UserProfile = Depends(get_current_user)) -> NotesListResponse:
+    notes = await db.list_notes(user.id)
+    return NotesListResponse(notes=notes)
+
+
+@app.post("/api/notes", response_model=QuickNote)
+async def create_note(
+    payload: CreateNoteRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> QuickNote:
+    lang = _req_lang(request, payload.lang, payload.raw_content)
+    # Only invoke AI polish if requested AND the user still has token fuel
+    use_ai = payload.enhance_with_ai
+    if use_ai:
+        wallet = await db.get_token_wallet(user.id)
+        if wallet.tokens_remaining <= 0:
+            use_ai = False
+
+    formatted = await beautify_quick_note(
+        payload.raw_content,
+        title_hint=payload.title,
+        accent_hint=payload.accent_color,
+        enhance_with_ai=use_ai,
+        lang=lang,
+    )
+    if formatted.prompt_tokens + formatted.completion_tokens > 0:
+        next_wallet = await db.record_token_usage(
+            user.id,
+            None,
+            "note_beautify",
+            formatted.prompt_tokens,
+            formatted.completion_tokens,
+        )
+        await event_bus.publish(user.id, "tokens.updated", next_wallet.model_dump(mode="json"))
+
+    note = await db.create_note(
+        user_id=user.id,
+        title=formatted.title,
+        raw_content=payload.raw_content.strip(),
+        rendered_markdown=formatted.rendered_markdown,
+        summary=formatted.summary,
+        category=formatted.category,
+        tags=formatted.tags,
+        checklist=formatted.checklist,
+        accent_color=formatted.accent_color,
+        ai_polished=formatted.ai_polished,
+    )
+    all_notes = await db.list_notes(user.id)
+    await event_bus.publish(
+        user.id,
+        "notes.updated",
+        {"notes": [n.model_dump(mode="json") for n in all_notes]},
+    )
+    return note
+
+
+@app.patch("/api/notes/{note_id}", response_model=QuickNote)
+async def update_note(
+    note_id: str,
+    payload: UpdateNoteRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> QuickNote:
+    existing = await db.get_note(note_id, user.id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Note not found")
+
+    title = payload.title
+    raw_content = payload.raw_content
+    rendered_markdown = payload.rendered_markdown
+    summary = payload.summary
+    category = payload.category
+    tags = payload.tags
+    checklist = payload.checklist
+    accent_color = payload.accent_color
+    pinned = payload.pinned
+    ai_polished: bool | None = None
+
+    # Toggle a single checklist item in-place
+    if payload.toggle_checklist_id:
+        base_list = checklist if checklist is not None else existing.checklist
+        checklist = [
+            item.model_copy(update={"done": not item.done})
+            if item.id == payload.toggle_checklist_id
+            else item
+            for item in base_list
+        ]
+
+    # Re-beautify note with AI when requested
+    if payload.re_render:
+        source_text = (raw_content if raw_content is not None else existing.raw_content).strip()
+        lang = _req_lang(request, payload.lang, source_text)
+        wallet = await db.get_token_wallet(user.id)
+        use_ai = wallet.tokens_remaining > 0
+        formatted = await beautify_quick_note(
+            source_text,
+            title_hint=title if title is not None else None,
+            accent_hint=accent_color or existing.accent_color,
+            enhance_with_ai=use_ai,
+            lang=lang,
+        )
+        if formatted.prompt_tokens + formatted.completion_tokens > 0:
+            next_wallet = await db.record_token_usage(
+                user.id,
+                None,
+                "note_beautify",
+                formatted.prompt_tokens,
+                formatted.completion_tokens,
+            )
+            await event_bus.publish(user.id, "tokens.updated", next_wallet.model_dump(mode="json"))
+
+        title = formatted.title
+        rendered_markdown = formatted.rendered_markdown
+        summary = formatted.summary
+        category = formatted.category
+        tags = formatted.tags
+        # Preserve done state for any matching checklist text
+        done_by_text = {c.text.strip().lower(): c.done for c in existing.checklist}
+        checklist = [
+            item.model_copy(update={"done": done_by_text.get(item.text.strip().lower(), item.done)})
+            for item in formatted.checklist
+        ]
+        accent_color = formatted.accent_color
+        ai_polished = formatted.ai_polished
+    elif raw_content is not None and rendered_markdown is None:
+        # Plain manual edit keeps rendered_markdown in sync if user edited raw content without AI re-render
+        rendered_markdown = raw_content.strip()
+
+    updated = await db.update_note(
+        note_id,
+        user.id,
+        title=title,
+        raw_content=raw_content.strip() if raw_content is not None else None,
+        rendered_markdown=rendered_markdown,
+        summary=summary,
+        category=category,
+        tags=tags,
+        checklist=checklist,
+        accent_color=accent_color,
+        pinned=pinned,
+        ai_polished=ai_polished,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Note not found")
+
+    all_notes = await db.list_notes(user.id)
+    await event_bus.publish(
+        user.id,
+        "notes.updated",
+        {"notes": [n.model_dump(mode="json") for n in all_notes]},
+    )
+    return updated
+
+
+@app.delete("/api/notes/{note_id}")
+async def delete_note(
+    note_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> dict[str, str]:
+    ok = await db.delete_note(note_id, user.id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Note not found")
+    all_notes = await db.list_notes(user.id)
+    await event_bus.publish(
+        user.id,
+        "notes.updated",
+        {"notes": [n.model_dump(mode="json") for n in all_notes]},
+    )
+    return {"status": "deleted", "id": note_id}
 
 
 @app.get("/api/events")

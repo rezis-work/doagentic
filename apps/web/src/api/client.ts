@@ -39,6 +39,12 @@ export type UpdateCalendarEvent = components['schemas']['UpdateCalendarEventRequ
 export type UpdateCalendarPrefs = components['schemas']['UpdateCalendarPrefsRequest']
 export type PushStatus = components['schemas']['PushStatusResponse']
 export type PushTestResponse = components['schemas']['PushTestResponse']
+export type QuickNote = components['schemas']['QuickNote']
+export type NoteChecklistItem = components['schemas']['NoteChecklistItem']
+export type NoteCategory = QuickNote['category']
+export type NoteAccent = QuickNote['accent_color']
+export type CreateNotePayload = components['schemas']['CreateNoteRequest']
+export type UpdateNotePayload = components['schemas']['UpdateNoteRequest']
 export type AutonomyLevel = Goal['autonomy']
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
@@ -401,6 +407,37 @@ export const api = {
   sendTestPush: () =>
     request<PushTestResponse>('/api/push/test', {
       method: 'POST',
+    }),
+
+  // Agentic Quick Notes
+  listNotes: () => request<{ notes: QuickNote[] }>('/api/notes'),
+
+  createNote: (payload: {
+    raw_content: string
+    title?: string
+    enhance_with_ai?: boolean
+    accent_color?: NoteAccent
+  }) =>
+    request<QuickNote>('/api/notes', {
+      method: 'POST',
+      body: JSON.stringify({
+        raw_content: payload.raw_content,
+        title: payload.title || undefined,
+        enhance_with_ai: payload.enhance_with_ai ?? true,
+        accent_color: payload.accent_color || undefined,
+        lang: getStoredLang(),
+      }),
+    }),
+
+  updateNote: (noteId: string, payload: Partial<UpdateNotePayload>) =>
+    request<QuickNote>(`/api/notes/${noteId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ ...payload, lang: getStoredLang() }),
+    }),
+
+  deleteNote: (noteId: string) =>
+    request<{ status: string; id: string }>(`/api/notes/${noteId}`, {
+      method: 'DELETE',
     }),
 
   eventsUrl: () => {

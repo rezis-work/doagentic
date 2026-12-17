@@ -1,6 +1,6 @@
 from datetime import datetime
-from typing import Annotated, Literal, Union
-from pydantic import BaseModel, Field
+from typing import Annotated, Any, Literal, Union
+from pydantic import BaseModel, Field, field_validator
 
 AutonomyLevel = Literal["watch", "prep", "handle"]
 GoalStatus = Literal["working", "needs_call", "mission", "handled", "deferred"]
@@ -230,12 +230,26 @@ class UpdateAutonomyRequest(BaseModel):
     autonomy: AutonomyLevel
 
 
+ActivityStepType = Literal[
+    "info", "search", "memory", "card", "done", "error", "calendar", "note"
+]
+_VALID_ACTIVITY_STEP_TYPES = {
+    "info", "search", "memory", "card", "done", "error", "calendar", "note"
+}
+
+
 class ActivityEvent(BaseModel):
     id: str
     goal_id: str
     message: str
-    step_type: Literal["info", "search", "memory", "card", "done", "error"] = "info"
+    step_type: ActivityStepType = "info"
     created_at: datetime
+
+    @field_validator("step_type", mode="before")
+    @classmethod
+    def _coerce_step_type(cls, value: Any) -> str:
+        s = str(value or "info").strip().lower()
+        return s if s in _VALID_ACTIVITY_STEP_TYPES else "info"
 
 
 class GoalResponse(BaseModel):
@@ -328,6 +342,7 @@ class StageSnapshotResponse(BaseModel):
     wallet: TokenWallet
     calendar_events: list["CalendarEvent"] = Field(default_factory=list)
     calendar_prefs: "CalendarPrefs | None" = None
+    notes: list["QuickNote"] = Field(default_factory=list)
     storage_mode: Literal["tigris", "local"]
 
 
@@ -576,6 +591,61 @@ class PushTestResponse(BaseModel):
     sent: int
     failed: int
     message: str
+
+
+# ---------- Agentic Quick Notes ----------
+
+NoteCategory = Literal["note", "idea", "meeting", "checklist", "plan", "reference", "journal"]
+NoteAccent = Literal["amber", "emerald", "violet", "sky", "rose"]
+
+
+class NoteChecklistItem(BaseModel):
+    id: str
+    text: str
+    done: bool = False
+
+
+class QuickNote(BaseModel):
+    id: str
+    title: str
+    raw_content: str
+    rendered_markdown: str
+    summary: str = ""
+    category: NoteCategory = "note"
+    tags: list[str] = Field(default_factory=list)
+    checklist: list[NoteChecklistItem] = Field(default_factory=list)
+    accent_color: NoteAccent = "amber"
+    pinned: bool = False
+    ai_polished: bool = True
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreateNoteRequest(BaseModel):
+    raw_content: str = Field(min_length=1, max_length=12000)
+    title: str | None = Field(default=None, max_length=180)
+    enhance_with_ai: bool = True
+    accent_color: NoteAccent | None = None
+    lang: LangCode = "en"
+
+
+class UpdateNoteRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=180)
+    raw_content: str | None = Field(default=None, max_length=12000)
+    rendered_markdown: str | None = Field(default=None, max_length=16000)
+    summary: str | None = Field(default=None, max_length=400)
+    category: NoteCategory | None = None
+    tags: list[str] | None = None
+    checklist: list[NoteChecklistItem] | None = None
+    toggle_checklist_id: str | None = None
+    accent_color: NoteAccent | None = None
+    pinned: bool | None = None
+    re_render: bool = False
+    lang: LangCode = "en"
+
+
+class NotesListResponse(BaseModel):
+    notes: list[QuickNote] = Field(default_factory=list)
 
 
 StageSnapshotResponse.model_rebuild()

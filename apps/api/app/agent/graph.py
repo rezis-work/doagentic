@@ -1287,7 +1287,10 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
         return state.get("next_route", "compose")
 
     def route_after_mission_start(state: AgentState) -> str:
-        return state.get("next_route", "end")
+        route = state.get("next_route", "end")
+        if route == "execute_mission_step":
+            return "execute_mission_step"
+        return END
 
     def route_after_mission_step(state: AgentState) -> str:
         route = state.get("next_route", "end")

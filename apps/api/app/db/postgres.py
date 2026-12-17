@@ -21,7 +21,11 @@ from app.schemas.models import (
     GoalStatus,
     MemoryItem,
     MissionState,
+    NoteAccent,
+    NoteCategory,
+    NoteChecklistItem,
     PaymentOrderSummary,
+    QuickNote,
     TokenUsageEntry,
     TokenWallet,
     UserProfile,
@@ -309,6 +313,31 @@ class Database:
             )
             await conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_cal_events_scheduled ON calendar_events (status, starts_at ASC);"
+            )
+
+            # Quick Notes (per-user, nicely AI-rendered & persisted in Postgres)
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS quick_notes (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL,
+                    raw_content TEXT NOT NULL,
+                    rendered_markdown TEXT NOT NULL,
+                    summary TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT 'note',
+                    tags TEXT[] NOT NULL DEFAULT '{}',
+                    checklist_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    accent_color TEXT NOT NULL DEFAULT 'amber',
+                    pinned BOOLEAN NOT NULL DEFAULT FALSE,
+                    ai_polished BOOLEAN NOT NULL DEFAULT TRUE,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_quick_notes_user_updated ON quick_notes (user_id, pinned DESC, updated_at DESC);"
             )
 
     # ---------- Users & Sessions ----------
@@ -1533,6 +1562,190 @@ class Database:
                 (offset_mins, event_id, offset_mins),
             )
             return (await cur.fetchone()) is not None
+
+    # ---------- Agentic Quick Notes (strictly per-user!) ----------
+
+    @staticmethod
+    def _row_to_note(row: dict[str, Any]) -> QuickNote:
+        raw_checklist = row.get("checklist_json") or []
+        checklist: list[NoteChecklistItem] = []
+        if isinstance(raw_checklist, list):
+            for idx, item in enumerate(raw_checklist):
+                try:
+                    checklist.append(NoteChecklistItem.model_validate(item))
+                except Exception:
+                    if isinstance(item, dict) and item.get("text"):
+                        checklist.append(
+                            NoteChecklistItem(
+                                id=str(item.get("id") or f"chk_{idx + 1}"),
+                                text=str(item["text"]),
+                                done=bool(item.get("done", False)),
+                            )
+                        )
+        cat = str(row.get("category") or "note")
+        if cat not in ("note", "idea", "meeting", "checklist", "plan", "reference", "journal"):
+            cat = "note"
+        acc = str(row.get("accent_color") or "amber")
+        if acc not in ("amber", "emerald", "violet", "sky", "rose"):
+            acc = "amber"
+        return QuickNote(
+            id=row["id"],
+            title=row["title"],
+            raw_content=row["raw_content"],
+            rendered_markdown=row["rendered_markdown"],
+            summary=row.get("summary") or "",
+            category=cat,  # type: ignore[arg-type]
+            tags=list(row.get("tags") or []),
+            checklist=checklist,
+            accent_color=acc,  # type: ignore[arg-type]
+            pinned=bool(row.get("pinned", False)),
+            ai_polished=bool(row.get("ai_polished", True)),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    async def list_notes(self, user_id: str, limit: int = 80) -> list[QuickNote]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT * FROM quick_notes
+                WHERE user_id = %s
+                ORDER BY pinned DESC, updated_at DESC
+                LIMIT %s;
+                """,
+                (user_id, limit),
+            )
+            rows = await cur.fetchall()
+        return [self._row_to_note(r) for r in rows]
+
+    async def get_note(self, note_id: str, user_id: str) -> QuickNote | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM quick_notes WHERE id = %s AND user_id = %s;",
+                (note_id, user_id),
+            )
+            row = await cur.fetchone()
+        return self._row_to_note(row) if row else None
+
+    async def create_note(
+        self,
+        *,
+        user_id: str,
+        title: str,
+        raw_content: str,
+        rendered_markdown: str,
+        summary: str = "",
+        category: NoteCategory = "note",
+        tags: list[str] | None = None,
+        checklist: list[NoteChecklistItem] | None = None,
+        accent_color: NoteAccent = "amber",
+        pinned: bool = False,
+        ai_polished: bool = True,
+    ) -> QuickNote:
+        assert self.pool is not None
+        note_id = f"note_{uuid.uuid4().hex[:12]}"
+        now = datetime.now(timezone.utc)
+        checklist_payload = [c.model_dump() for c in (checklist or [])]
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO quick_notes (
+                    id, user_id, title, raw_content, rendered_markdown, summary,
+                    category, tags, checklist_json, accent_color, pinned, ai_polished,
+                    created_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)
+                RETURNING *;
+                """,
+                (
+                    note_id,
+                    user_id,
+                    title,
+                    raw_content,
+                    rendered_markdown,
+                    summary,
+                    category,
+                    list(tags or []),
+                    json.dumps(checklist_payload),
+                    accent_color,
+                    pinned,
+                    ai_polished,
+                    now,
+                    now,
+                ),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return self._row_to_note(row)
+
+    async def update_note(
+        self,
+        note_id: str,
+        user_id: str,
+        *,
+        title: str | None = None,
+        raw_content: str | None = None,
+        rendered_markdown: str | None = None,
+        summary: str | None = None,
+        category: NoteCategory | None = None,
+        tags: list[str] | None = None,
+        checklist: list[NoteChecklistItem] | None = None,
+        accent_color: NoteAccent | None = None,
+        pinned: bool | None = None,
+        ai_polished: bool | None = None,
+    ) -> QuickNote | None:
+        assert self.pool is not None
+        fields: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+
+        if title is not None:
+            fields.append("title = %s")
+            params.append(title)
+        if raw_content is not None:
+            fields.append("raw_content = %s")
+            params.append(raw_content)
+        if rendered_markdown is not None:
+            fields.append("rendered_markdown = %s")
+            params.append(rendered_markdown)
+        if summary is not None:
+            fields.append("summary = %s")
+            params.append(summary)
+        if category is not None:
+            fields.append("category = %s")
+            params.append(category)
+        if tags is not None:
+            fields.append("tags = %s")
+            params.append(list(tags))
+        if checklist is not None:
+            fields.append("checklist_json = %s::jsonb")
+            params.append(json.dumps([c.model_dump() for c in checklist]))
+        if accent_color is not None:
+            fields.append("accent_color = %s")
+            params.append(accent_color)
+        if pinned is not None:
+            fields.append("pinned = %s")
+            params.append(pinned)
+        if ai_polished is not None:
+            fields.append("ai_polished = %s")
+            params.append(ai_polished)
+
+        params.extend([note_id, user_id])
+        sql = f"UPDATE quick_notes SET {', '.join(fields)} WHERE id = %s AND user_id = %s RETURNING *;"
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, tuple(params))
+            row = await cur.fetchone()
+        return self._row_to_note(row) if row else None
+
+    async def delete_note(self, note_id: str, user_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM quick_notes WHERE id = %s AND user_id = %s;",
+                (note_id, user_id),
+            )
+            return cur.rowcount > 0
 
 
 db = Database()

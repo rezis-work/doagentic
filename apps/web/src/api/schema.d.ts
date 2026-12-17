@@ -783,6 +783,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Notes */
+        get: operations["list_notes_api_notes_get"];
+        put?: never;
+        /** Create Note */
+        post: operations["create_note_api_notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notes/{note_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Note */
+        delete: operations["delete_note_api_notes__note_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Note */
+        patch: operations["update_note_api_notes__note_id__patch"];
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -863,7 +899,7 @@ export interface components {
              * @default info
              * @enum {string}
              */
-            step_type: "info" | "search" | "memory" | "card" | "done" | "error";
+            step_type: "info" | "search" | "memory" | "card" | "done" | "error" | "calendar" | "note";
             /**
              * Created At
              * Format: date-time
@@ -1394,6 +1430,26 @@ export interface components {
              */
             lang: "en" | "ka";
         };
+        /** CreateNoteRequest */
+        CreateNoteRequest: {
+            /** Raw Content */
+            raw_content: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Enhance With Ai
+             * @default true
+             */
+            enhance_with_ai: boolean;
+            /** Accent Color */
+            accent_color?: ("amber" | "emerald" | "violet" | "sky" | "rose") | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
         /** DraftCardPayload */
         DraftCardPayload: {
             /**
@@ -1634,6 +1690,23 @@ export interface components {
             highlights?: string[];
             /** Actions */
             actions?: components["schemas"]["ActionButton"][];
+        };
+        /** NoteChecklistItem */
+        NoteChecklistItem: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+            /**
+             * Done
+             * @default false
+             */
+            done: boolean;
+        };
+        /** NotesListResponse */
+        NotesListResponse: {
+            /** Notes */
+            notes?: components["schemas"]["QuickNote"][];
         };
         /** PaymentOrderSummary */
         PaymentOrderSummary: {
@@ -1877,6 +1950,58 @@ export interface components {
             /** Endpoint */
             endpoint: string;
         };
+        /** QuickNote */
+        QuickNote: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Raw Content */
+            raw_content: string;
+            /** Rendered Markdown */
+            rendered_markdown: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Category
+             * @default note
+             * @enum {string}
+             */
+            category: "note" | "idea" | "meeting" | "checklist" | "plan" | "reference" | "journal";
+            /** Tags */
+            tags?: string[];
+            /** Checklist */
+            checklist?: components["schemas"]["NoteChecklistItem"][];
+            /**
+             * Accent Color
+             * @default amber
+             * @enum {string}
+             */
+            accent_color: "amber" | "emerald" | "violet" | "sky" | "rose";
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /**
+             * Ai Polished
+             * @default true
+             */
+            ai_polished: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** RotateCodeRequest */
         RotateCodeRequest: {
             /** Custom Code */
@@ -1901,6 +2026,8 @@ export interface components {
             /** Calendar Events */
             calendar_events?: components["schemas"]["CalendarEvent"][];
             calendar_prefs?: components["schemas"]["CalendarPrefs"] | null;
+            /** Notes */
+            notes?: components["schemas"]["QuickNote"][];
             /**
              * Storage Mode
              * @enum {string}
@@ -1998,6 +2125,40 @@ export interface components {
             push_enabled?: boolean | null;
             /** Agent Note */
             agent_note?: string | null;
+        };
+        /** UpdateNoteRequest */
+        UpdateNoteRequest: {
+            /** Title */
+            title?: string | null;
+            /** Raw Content */
+            raw_content?: string | null;
+            /** Rendered Markdown */
+            rendered_markdown?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Category */
+            category?: ("note" | "idea" | "meeting" | "checklist" | "plan" | "reference" | "journal") | null;
+            /** Tags */
+            tags?: string[] | null;
+            /** Checklist */
+            checklist?: components["schemas"]["NoteChecklistItem"][] | null;
+            /** Toggle Checklist Id */
+            toggle_checklist_id?: string | null;
+            /** Accent Color */
+            accent_color?: ("amber" | "emerald" | "violet" | "sky" | "rose") | null;
+            /** Pinned */
+            pinned?: boolean | null;
+            /**
+             * Re Render
+             * @default false
+             */
+            re_render: boolean;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
         };
         /** UpdateSecretPromptRequest */
         UpdateSecretPromptRequest: {
@@ -3468,6 +3629,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PushTestResponse"];
+                };
+            };
+        };
+    };
+    list_notes_api_notes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotesListResponse"];
+                };
+            };
+        };
+    };
+    create_note_api_notes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickNote"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_note_api_notes__note_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_note_api_notes__note_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickNote"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
