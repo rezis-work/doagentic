@@ -222,6 +222,59 @@ export function PublicShareView({ slug }: PublicShareViewProps) {
                 </div>
               )}
 
+              {data.kind === 'workout' && data.workout_plan && (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-amber-200">
+                    <span className="rounded-full border border-amber-300/30 bg-amber-300/10 px-2.5 py-0.5">
+                      {data.workout_plan.days_per_week}d/wk · {data.workout_plan.default_time_local}
+                    </span>
+                    {data.workout_plan.progression_rule && (
+                      <span className="text-zinc-300">{data.workout_plan.progression_rule}</span>
+                    )}
+                  </div>
+                  {(data.workout_plan.days ?? []).map((day) => (
+                    <div
+                      key={day.day_number}
+                      className="space-y-3 rounded-xl border border-white/[0.08] bg-[#0B0C0F]/70 p-4"
+                    >
+                      <h3 className="font-mono text-xs uppercase tracking-wider text-amber-200">
+                        Day {day.day_number} ({day.date_iso}) · {day.is_rest_day ? 'Rest' : day.focus}
+                      </h3>
+                      {(day.exercises ?? []).map((ex, idx) => (
+                        <div
+                          key={ex.id}
+                          className="rounded-xl border border-white/[0.07] bg-[#12151D] p-3.5 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-[#F4F2EC]">
+                              <span className="mr-2 font-mono text-amber-300">#{idx + 1}</span>
+                              {ex.name} — {ex.sets}×{ex.reps_target} (rest {ex.rest_secs}s)
+                            </p>
+                            {ex.youtube_url && (
+                              <a
+                                href={ex.youtube_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-100"
+                              >
+                                ▶ Form Video
+                              </a>
+                            )}
+                          </div>
+                          {(ex.form_cues ?? []).length > 0 && (
+                            <ul className="mt-2 space-y-1 text-zinc-400">
+                              {(ex.form_cues ?? []).map((c, i) => (
+                                <li key={i}>• {c}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-amber-300/[0.05] px-4 py-3.5">
                 <p className="text-xs text-zinc-300">
                   Curated autonomously with <strong className="text-white">do.</strong> — Agentic-as-a-Service.

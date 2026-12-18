@@ -74,6 +74,8 @@ async def generate_morning_briefing(
     goals = await db.list_goals(user_id)
     notes = await db.list_notes(user_id, limit=15)
     watchers = await db.list_watchers(user_id)
+    workout_plans = await db.list_workout_plans(user_id, limit=3)
+    diet_plans = await db.list_diet_plans(user_id, limit=3)
 
     horizon = now_local + timedelta(hours=36)
     upcoming_events = [
@@ -124,6 +126,36 @@ async def generate_morning_briefing(
         lines.append("\nACTIVE WATCHERS:")
         for w in active_watchers:
             lines.append(f"- [{w.status}] {w.title}: {w.last_result_summary[:100]}")
+
+    # Today's Gym Session & Diet Targets (Body Studio integration!)
+    today_workout_lines: list[str] = []
+    for wp in workout_plans:
+        td = next((d for d in wp.days if d.date_iso == date_str), None)
+        if td:
+            if td.is_rest_day:
+                today_workout_lines.append(f"- Rest/Recovery day ({wp.title}): {td.focus}")
+            else:
+                top_exs = ", ".join(
+                    f"{ex.name} ({ex.target_weight_hint or f'{ex.sets}x{ex.reps_target}'})"
+                    for ex in td.exercises[:3]
+                )
+                today_workout_lines.append(
+                    f"- {td.time_local} {td.focus} ({td.duration_mins}m): {top_exs}"
+                )
+    if today_workout_lines:
+        lines.append("\nTODAY'S GYM WORKOUT:")
+        lines.extend(today_workout_lines)
+
+    today_diet_lines: list[str] = []
+    for dp in diet_plans:
+        dd = next((d for d in dp.days if d.date_iso == date_str), None)
+        if dd:
+            today_diet_lines.append(
+                f"- {dp.title}: {dp.daily_calories_target} kcal, {dp.daily_protein_g}g protein ({len(dd.meals)} meals)"
+            )
+    if today_diet_lines:
+        lines.append("\nTODAY'S DIET TARGET:")
+        lines.extend(today_diet_lines)
 
     context_blob = "\n".join(lines)
     settings = get_settings()

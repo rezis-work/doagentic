@@ -65,6 +65,13 @@ export type DietDay = components['schemas']['DietDay']
 export type DietMeal = components['schemas']['DietMeal']
 export type DietGroceryItem = components['schemas']['DietGroceryItem']
 export type DietPlanActionResponse = components['schemas']['DietPlanActionResponse']
+export type WorkoutPlan = components['schemas']['WorkoutPlan']
+export type WorkoutDay = components['schemas']['WorkoutDay']
+export type WorkoutExercise = components['schemas']['WorkoutExercise']
+export type WorkoutSetLog = components['schemas']['WorkoutSetLog']
+export type WorkoutPlanActionResponse = components['schemas']['WorkoutPlanActionResponse']
+export type CoachAdjustWorkoutResponse = components['schemas']['CoachAdjustWorkoutResponse']
+export type SnapEquipmentResponse = components['schemas']['SnapEquipmentResponse']
 export type AutonomyLevel = Goal['autonomy']
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
@@ -565,8 +572,8 @@ export const api = {
       method: 'POST',
     }),
 
-  // Growth & Viral: 1-Tap Shareable Dossiers, Notes & Diet Plans
-  createShare: (kind: 'note' | 'dossier' | 'diet', source_id: string) =>
+  // Growth & Viral: 1-Tap Shareable Dossiers, Notes, Diet & Workout Plans
+  createShare: (kind: 'note' | 'dossier' | 'diet' | 'workout', source_id: string) =>
     request<CreateShareResponse>('/api/share', {
       method: 'POST',
       body: JSON.stringify({ kind, source_id }),
@@ -620,6 +627,107 @@ export const api = {
   deleteDietPlan: (planId: string, removeCalendarEvents = true) =>
     request<{ status: string; id: string }>(
       `/api/diet-plans/${planId}?remove_calendar_events=${removeCalendarEvents ? 'true' : 'false'}`,
+      { method: 'DELETE' },
+    ),
+
+  matchWorkoutFromDiet: (dietPlanId: string) =>
+    request<WorkoutPlanActionResponse>(`/api/diet-plans/${dietPlanId}/match-workout`, {
+      method: 'POST',
+    }),
+
+  // Agentic Gym Workouts (Splits, Live Gym Mode, Coach Swaps, Vision & Diet Sync)
+  listWorkoutPlans: () => request<{ plans: WorkoutPlan[] }>('/api/workout-plans'),
+
+  createWorkoutPlan: (payload: {
+    prompt: string
+    days_count?: number
+    preferred_time?: string
+    start_date?: string
+    attach_to_calendar?: boolean
+    linked_diet_plan_id?: string
+  }) =>
+    request<WorkoutPlanActionResponse>('/api/workout-plans', {
+      method: 'POST',
+      body: JSON.stringify({
+        prompt: payload.prompt,
+        days_count: payload.days_count,
+        preferred_time: payload.preferred_time || '18:30',
+        start_date: payload.start_date || undefined,
+        attach_to_calendar: payload.attach_to_calendar ?? true,
+        linked_diet_plan_id: payload.linked_diet_plan_id || undefined,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
+        lang: getStoredLang(),
+      }),
+    }),
+
+  attachWorkoutCalendar: (planId: string, opts?: { start_date?: string; preferred_time?: string }) =>
+    request<WorkoutPlanActionResponse>(`/api/workout-plans/${planId}/attach-calendar`, {
+      method: 'POST',
+      body: JSON.stringify({
+        start_date: opts?.start_date || undefined,
+        preferred_time: opts?.preferred_time || undefined,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
+      }),
+    }),
+
+  detachWorkoutCalendar: (planId: string) =>
+    request<WorkoutPlanActionResponse>(`/api/workout-plans/${planId}/detach-calendar`, {
+      method: 'POST',
+    }),
+
+  logWorkoutSet: (
+    planId: string,
+    payload: {
+      day_number: number
+      exercise_id: string
+      set_number: number
+      weight_kg?: number | null
+      reps?: number | null
+      completed: boolean
+    },
+  ) =>
+    request<WorkoutPlan>(`/api/workout-plans/${planId}/log-set`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  coachAdjustWorkout: (
+    planId: string,
+    payload: { day_number: number; instruction: string; exercise_id?: string },
+  ) =>
+    request<CoachAdjustWorkoutResponse>(`/api/workout-plans/${planId}/coach`, {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, lang: getStoredLang() }),
+    }),
+
+  matchDietFromWorkout: (workoutPlanId: string) =>
+    request<DietPlanActionResponse>(`/api/workout-plans/${workoutPlanId}/match-diet`, {
+      method: 'POST',
+    }),
+
+  snapGymEquipment: async (
+    file: File,
+    opts?: { mode?: 'explain' | 'build_workout'; instruction?: string; attach_to_calendar?: boolean },
+  ): Promise<SnapEquipmentResponse> => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('mode', opts?.mode || 'explain')
+    fd.append('instruction', opts?.instruction || '')
+    fd.append('attach_to_calendar', String(opts?.attach_to_calendar ?? true))
+    fd.append('lang', getStoredLang())
+    fd.append(
+      'timezone_name',
+      Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
+    )
+    return request<SnapEquipmentResponse>('/api/workout-plans/snap-equipment', {
+      method: 'POST',
+      body: fd,
+    })
+  },
+
+  deleteWorkoutPlan: (planId: string, removeCalendarEvents = true) =>
+    request<{ status: string; id: string }>(
+      `/api/workout-plans/${planId}?remove_calendar_events=${removeCalendarEvents ? 'true' : 'false'}`,
       { method: 'DELETE' },
     ),
 

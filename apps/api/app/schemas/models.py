@@ -231,10 +231,10 @@ class UpdateAutonomyRequest(BaseModel):
 
 
 ActivityStepType = Literal[
-    "info", "search", "memory", "card", "done", "error", "calendar", "note", "diet"
+    "info", "search", "memory", "card", "done", "error", "calendar", "note", "diet", "workout"
 ]
 _VALID_ACTIVITY_STEP_TYPES = {
-    "info", "search", "memory", "card", "done", "error", "calendar", "note", "diet"
+    "info", "search", "memory", "card", "done", "error", "calendar", "note", "diet", "workout"
 }
 
 
@@ -344,6 +344,7 @@ class StageSnapshotResponse(BaseModel):
     calendar_prefs: "CalendarPrefs | None" = None
     notes: list["QuickNote"] = Field(default_factory=list)
     diet_plans: list["DietPlan"] = Field(default_factory=list)
+    workout_plans: list["WorkoutPlan"] = Field(default_factory=list)
     briefing: "MorningBriefing | None" = None
     briefing_prefs: "BriefingPrefs | None" = None
     watchers: list["WatcherItem"] = Field(default_factory=list)
@@ -789,20 +790,20 @@ class TelegramLinkCodeResponse(BaseModel):
 
 
 class CreateShareRequest(BaseModel):
-    kind: Literal["note", "dossier", "diet"]
+    kind: Literal["note", "dossier", "diet", "workout"]
     source_id: str = Field(min_length=3, max_length=80)
 
 
 class CreateShareResponse(BaseModel):
     slug: str
     share_url: str
-    kind: Literal["note", "dossier", "diet"]
+    kind: Literal["note", "dossier", "diet", "workout"]
     title: str
 
 
 class PublicShareResponse(BaseModel):
     slug: str
-    kind: Literal["note", "dossier", "diet"]
+    kind: Literal["note", "dossier", "diet", "workout"]
     title: str
     subtitle: str = ""
     creator_name: str = "Atlas"
@@ -811,6 +812,7 @@ class PublicShareResponse(BaseModel):
     note: QuickNote | None = None
     dossier: FinalArtifact | None = None
     diet_plan: "DietPlan | None" = None
+    workout_plan: "WorkoutPlan | None" = None
 
 
 class PublicLockWinner(BaseModel):
@@ -928,6 +930,7 @@ class DietPlan(BaseModel):
     grocery_list: list[DietGroceryItem] = Field(default_factory=list)
     calendar_attached: bool = False
     calendar_events_count: int = 0
+    linked_workout_plan_id: str | None = None
     lang: LangCode = "en"
     created_at: datetime
     updated_at: datetime
@@ -956,6 +959,131 @@ class DietPlanActionResponse(BaseModel):
 
 class DietPlansListResponse(BaseModel):
     plans: list[DietPlan] = Field(default_factory=list)
+
+
+# ---------- Agentic Gym Workouts (Splits, Live Gym Mode, Progressive Overload, YouTube Form, Vision) ----------
+
+WorkoutGoalType = Literal[
+    "hypertrophy", "strength", "fat_loss", "athletic", "home_bodyweight", "mobility", "custom"
+]
+
+
+class WorkoutSetLog(BaseModel):
+    set_number: int
+    weight_kg: float | None = None
+    reps: int | None = None
+    completed: bool = False
+    logged_at: str | None = None
+
+
+class WorkoutExercise(BaseModel):
+    id: str
+    name: str
+    muscle_group: str = ""
+    sets: int = 3
+    reps_target: str = "8-12"
+    rest_secs: int = 90
+    target_weight_hint: str = ""
+    form_cues: list[str] = Field(default_factory=list)
+    equipment: str = ""
+    youtube_url: str = ""
+    youtube_title: str = ""
+    set_logs: list[WorkoutSetLog] = Field(default_factory=list)
+
+
+class WorkoutDay(BaseModel):
+    day_number: int
+    date_iso: str
+    is_rest_day: bool = False
+    focus: str = ""
+    time_local: str = "18:30"
+    duration_mins: int = 50
+    warmup: list[str] = Field(default_factory=list)
+    exercises: list[WorkoutExercise] = Field(default_factory=list)
+    cooldown: list[str] = Field(default_factory=list)
+    completed: bool = False
+    calendar_event_id: str | None = None
+
+
+class WorkoutPlan(BaseModel):
+    id: str
+    title: str
+    summary: str = ""
+    raw_prompt: str = ""
+    goal_type: WorkoutGoalType = "hypertrophy"
+    days_per_week: int = 4
+    total_days: int = 7
+    default_time_local: str = "18:30"
+    start_date: str
+    experience_level: str = "intermediate"
+    equipment_notes: str = ""
+    progression_rule: str = ""
+    days: list[WorkoutDay] = Field(default_factory=list)
+    calendar_attached: bool = False
+    calendar_events_count: int = 0
+    linked_diet_plan_id: str | None = None
+    lang: LangCode = "en"
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreateWorkoutPlanRequest(BaseModel):
+    prompt: str = Field(min_length=3, max_length=1500)
+    days_count: int | None = Field(default=None, ge=1, le=7)
+    preferred_time: str = Field(default="18:30", pattern=r"^\d{2}:\d{2}$")
+    start_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    attach_to_calendar: bool = True
+    linked_diet_plan_id: str | None = None
+    timezone: str | None = None
+    lang: LangCode = "en"
+
+
+class AttachWorkoutCalendarRequest(BaseModel):
+    start_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    preferred_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    timezone: str | None = None
+
+
+class LogWorkoutSetRequest(BaseModel):
+    day_number: int = Field(ge=1, le=7)
+    exercise_id: str
+    set_number: int = Field(ge=1, le=20)
+    weight_kg: float | None = Field(default=None, ge=0, le=1000)
+    reps: int | None = Field(default=None, ge=0, le=500)
+    completed: bool = True
+
+
+class CoachAdjustWorkoutRequest(BaseModel):
+    day_number: int = Field(ge=1, le=7)
+    instruction: str = Field(min_length=2, max_length=800)
+    exercise_id: str | None = None
+    lang: LangCode = "en"
+
+
+class CoachAdjustWorkoutResponse(BaseModel):
+    plan: WorkoutPlan
+    agent_reply: str
+    swapped_exercise_name: str | None = None
+    logged_sets_count: int = 0
+
+
+class WorkoutPlanActionResponse(BaseModel):
+    plan: WorkoutPlan
+    calendar_events_created: int = 0
+    agent_reply: str = ""
+
+
+class WorkoutPlansListResponse(BaseModel):
+    plans: list[WorkoutPlan] = Field(default_factory=list)
+
+
+class SnapEquipmentResponse(BaseModel):
+    mode: Literal["explain", "build_workout"]
+    equipment_detected: list[str] = Field(default_factory=list)
+    agent_reply: str
+    machine_guide_markdown: str = ""
+    created_plan: WorkoutPlan | None = None
+    calendar_events_created: int = 0
 
 
 StageSnapshotResponse.model_rebuild()

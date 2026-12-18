@@ -77,12 +77,22 @@ from app.voice.transcribe import (
     transcribe_audio_bilingual,
 )
 from app.voice.tts import synthesize_speech_mp3
+from app.workout.planner import (
+    analyze_gym_equipment_snap,
+    attach_workout_plan_to_calendar,
+    coach_adjust_workout,
+    detach_workout_plan_from_calendar,
+    generate_matching_diet_for_workout,
+    generate_workout_plan,
+    log_workout_set,
+)
 from app.schemas.models import (
     ActionButton,
     AgenticCheckoutRequest,
     AgenticCheckoutResponse,
     ArtifactSection,
     AttachDietCalendarRequest,
+    AttachWorkoutCalendarRequest,
     AttachmentMeta,
     AwakenAgentRequest,
     AwakenAgentResponse,
@@ -98,6 +108,8 @@ from app.schemas.models import (
     CalendarFeedUrlResponse,
     CalendarPrefs,
     CalendarSnapshotResponse,
+    CoachAdjustWorkoutRequest,
+    CoachAdjustWorkoutResponse,
     CreateDietPlanRequest,
     CreateGoalRequest,
     CreateNoteRequest,
@@ -106,6 +118,7 @@ from app.schemas.models import (
     CreateShareRequest,
     CreateShareResponse,
     CreateWatcherRequest,
+    CreateWorkoutPlanRequest,
     DietPlan,
     DietPlanActionResponse,
     DietPlansListResponse,
@@ -115,6 +128,7 @@ from app.schemas.models import (
     HandshakeRequest,
     HandshakeResponse,
     HealthResponse,
+    LogWorkoutSetRequest,
     MorningBriefing,
     NotesListResponse,
     PaymentOrderSummary,
@@ -135,6 +149,7 @@ from app.schemas.models import (
     QuickNote,
     RotateCodeRequest,
     RotateCodeResponse,
+    SnapEquipmentResponse,
     SnapResultResponse,
     SpeakRequest,
     StageSnapshotResponse,
@@ -157,6 +172,9 @@ from app.schemas.models import (
     WatcherCheckResponse,
     WatcherItem,
     WatchersListResponse,
+    WorkoutPlan,
+    WorkoutPlanActionResponse,
+    WorkoutPlansListResponse,
 )
 from app.storage.tigris import StorageService
 
@@ -1807,6 +1825,7 @@ async def get_stage(user: UserProfile = Depends(get_current_user)) -> StageSnaps
     calendar_prefs = await db.get_or_create_calendar_prefs(user.id)
     notes = await db.list_notes(user.id)
     diet_plans = await db.list_diet_plans(user.id)
+    workout_plans = await db.list_workout_plans(user.id)
     briefing = await db.get_latest_morning_briefing(user.id)
     briefing_prefs = await db.get_or_create_briefing_prefs(user.id)
     watchers = await db.list_watchers(user.id)
@@ -1819,6 +1838,7 @@ async def get_stage(user: UserProfile = Depends(get_current_user)) -> StageSnaps
         calendar_prefs=calendar_prefs,
         notes=notes,
         diet_plans=diet_plans,
+        workout_plans=workout_plans,
         briefing=briefing,
         briefing_prefs=briefing_prefs,
         watchers=watchers,
@@ -3267,6 +3287,19 @@ async def create_public_share(
             creator_name=user.display_name,
             payload=diet.model_dump(mode="json"),
         )
+    elif payload.kind == "workout":
+        workout = await db.get_workout_plan(payload.source_id, user.id)
+        if not workout:
+            raise HTTPException(status_code=404, detail="Workout plan not found")
+        row = await db.upsert_shared_item(
+            user_id=user.id,
+            kind="workout",
+            source_id=workout.id,
+            title=workout.title,
+            subtitle=workout.summary,
+            creator_name=user.display_name,
+            payload=workout.model_dump(mode="json"),
+        )
     else:
         goal = await db.get_goal(payload.source_id, user.id)
         if not goal or not goal.artifact:
@@ -3297,7 +3330,7 @@ async def get_public_share(slug: str) -> PublicShareResponse:
     if not row:
         raise HTTPException(status_code=404, detail="Shared link not found")
     raw_kind = str(row["kind"])
-    kind = raw_kind if raw_kind in ("note", "dossier", "diet") else "dossier"
+    kind = raw_kind if raw_kind in ("note", "dossier", "diet", "workout") else "dossier"
     payload = row["payload_json"]
     return PublicShareResponse(
         slug=str(row["slug"]),
@@ -3310,6 +3343,7 @@ async def get_public_share(slug: str) -> PublicShareResponse:
         note=QuickNote.model_validate(payload) if kind == "note" else None,
         dossier=FinalArtifact.model_validate(payload) if kind == "dossier" else None,
         diet_plan=DietPlan.model_validate(payload) if kind == "diet" else None,
+        workout_plan=WorkoutPlan.model_validate(payload) if kind == "workout" else None,
     )
 
 
@@ -3623,6 +3657,253 @@ async def delete_diet_plan_endpoint(
     all_plans = await db.list_diet_plans(user.id)
     await event_bus.publish(
         user.id, "diet.updated", {"plans": [p.model_dump(mode="json") for p in all_plans]}
+    )
+    return {"status": "deleted", "id": plan_id}
+
+
+@app.post("/api/diet-plans/{plan_id}/match-workout", response_model=WorkoutPlanActionResponse)
+async def match_workout_from_diet(
+    plan_id: str,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> WorkoutPlanActionResponse:
+    """Diet -> Gym Brain Sync: generate a matching workout split tailored to this Diet Plan."""
+    diet = await db.get_diet_plan(plan_id, user.id)
+    if not diet:
+        raise HTTPException(status_code=404, detail="Diet plan not found")
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(status_code=402, detail="Out of token fuel — refill to build a matching workout.")
+
+    cal_prefs = await db.get_or_create_calendar_prefs(user.id)
+    workout_prompt = (
+        f"Build a matching {min(7, max(3, diet.days_count))}-day gym workout split paired with my diet plan "
+        f"'{diet.title}' ({diet.goal_type}, {diet.daily_calories_target} kcal, {diet.daily_protein_g}g protein)."
+    )
+    plan, created_events = await generate_workout_plan(
+        user.id,
+        prompt=workout_prompt,
+        days_count=min(5, max(3, diet.days_count)),
+        start_date_str=diet.start_date,
+        attach_to_calendar=True,
+        linked_diet_plan_id=diet.id,
+        timezone_name=cal_prefs.timezone,
+        lang=diet.lang,
+    )
+    reply = (
+        f"შეიქმნა შენს დიეტასთან სინქრონიზებული ვარჯიშის გეგმა „{plan.title}“ ({created_events} სესია კალენდარში)!"
+        if plan.lang == "ka"
+        else f"Built matching workout split “{plan.title}” synced to your diet ({created_events} sessions added to calendar)!"
+    )
+    return WorkoutPlanActionResponse(plan=plan, calendar_events_created=created_events, agent_reply=reply)
+
+
+# ---------- 6. Agentic Gym Workouts (Splits, Live Gym Mode, Coach Swaps, Vision & Diet Sync) ----------
+
+
+@app.get("/api/workout-plans", response_model=WorkoutPlansListResponse)
+async def list_workout_plans_endpoint(
+    user: UserProfile = Depends(get_current_user),
+) -> WorkoutPlansListResponse:
+    return WorkoutPlansListResponse(plans=await db.list_workout_plans(user.id))
+
+
+@app.post("/api/workout-plans", response_model=WorkoutPlanActionResponse)
+async def create_workout_plan_endpoint(
+    payload: CreateWorkoutPlanRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> WorkoutPlanActionResponse:
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(status_code=402, detail="Out of token fuel — refill to build a workout plan.")
+
+    lang = _req_lang(request, payload.lang, payload.prompt)
+    plan, created_events = await generate_workout_plan(
+        user.id,
+        prompt=payload.prompt,
+        days_count=payload.days_count,
+        preferred_time=payload.preferred_time,
+        start_date_str=payload.start_date,
+        attach_to_calendar=payload.attach_to_calendar,
+        linked_diet_plan_id=payload.linked_diet_plan_id,
+        timezone_name=payload.timezone,
+        lang=lang,
+    )
+    reply = (
+        f"შეიქმნა „{plan.title}“ ({plan.days_per_week} სავარჯიშო დღე) და კალენდარში დაემატა {created_events} ვარჯიში YouTube ფორმის ვიდეოებით!"
+        if plan.lang == "ka" and created_events > 0
+        else f"შეიქმნა „{plan.title}“ YouTube ფორმის ვიდეოებით!"
+        if plan.lang == "ka"
+        else f"Built “{plan.title}” ({plan.days_per_week} training days) and scheduled {created_events} workouts with YouTube form demos in your calendar!"
+        if created_events > 0
+        else f"Built “{plan.title}” ({plan.days_per_week} training days) with YouTube form demos!"
+    )
+    return WorkoutPlanActionResponse(plan=plan, calendar_events_created=created_events, agent_reply=reply)
+
+
+@app.post("/api/workout-plans/{plan_id}/attach-calendar", response_model=WorkoutPlanActionResponse)
+async def attach_workout_calendar_endpoint(
+    plan_id: str,
+    payload: AttachWorkoutCalendarRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> WorkoutPlanActionResponse:
+    plan = await db.get_workout_plan(plan_id, user.id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Workout plan not found")
+    updated, count = await attach_workout_plan_to_calendar(
+        user.id,
+        plan,
+        start_date_str=payload.start_date,
+        preferred_time=payload.preferred_time,
+        timezone_name=payload.timezone,
+    )
+    reply = (
+        f"კალენდარში დაემატა {count} ვარჯიში სრული გეგმით და YouTube ბმულებით!"
+        if updated.lang == "ka"
+        else f"Attached {count} gym sessions with full exercises & YouTube form links to your calendar!"
+    )
+    return WorkoutPlanActionResponse(plan=updated, calendar_events_created=count, agent_reply=reply)
+
+
+@app.post("/api/workout-plans/{plan_id}/detach-calendar", response_model=WorkoutPlanActionResponse)
+async def detach_workout_calendar_endpoint(
+    plan_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> WorkoutPlanActionResponse:
+    plan = await db.get_workout_plan(plan_id, user.id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Workout plan not found")
+    updated = await detach_workout_plan_from_calendar(user.id, plan)
+    reply = (
+        "ვარჯიშები კალენდრიდან წაიშალა."
+        if updated.lang == "ka"
+        else "Removed this workout plan's sessions from your calendar."
+    )
+    return WorkoutPlanActionResponse(plan=updated, calendar_events_created=0, agent_reply=reply)
+
+
+@app.post("/api/workout-plans/{plan_id}/log-set", response_model=WorkoutPlan)
+async def log_workout_set_endpoint(
+    plan_id: str,
+    payload: LogWorkoutSetRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> WorkoutPlan:
+    plan = await db.get_workout_plan(plan_id, user.id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Workout plan not found")
+    return await log_workout_set(
+        user.id,
+        plan,
+        day_number=payload.day_number,
+        exercise_id=payload.exercise_id,
+        set_number=payload.set_number,
+        weight_kg=payload.weight_kg,
+        reps=payload.reps,
+        completed=payload.completed,
+    )
+
+
+@app.post("/api/workout-plans/{plan_id}/coach", response_model=CoachAdjustWorkoutResponse)
+async def coach_adjust_workout_endpoint(
+    plan_id: str,
+    payload: CoachAdjustWorkoutRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> CoachAdjustWorkoutResponse:
+    plan = await db.get_workout_plan(plan_id, user.id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Workout plan not found")
+    lang = _req_lang(request, payload.lang, payload.instruction)
+    updated, reply, swapped_name, logged_count = await coach_adjust_workout(
+        user.id,
+        plan,
+        day_number=payload.day_number,
+        instruction=payload.instruction,
+        exercise_id=payload.exercise_id,
+        lang=lang,
+    )
+    return CoachAdjustWorkoutResponse(
+        plan=updated,
+        agent_reply=reply,
+        swapped_exercise_name=swapped_name,
+        logged_sets_count=logged_count,
+    )
+
+
+@app.post("/api/workout-plans/{plan_id}/match-diet", response_model=DietPlanActionResponse)
+async def match_diet_from_workout(
+    plan_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> DietPlanActionResponse:
+    """Gym -> Diet Brain Sync: generate a matching diet aligned to training days, gym time & rest days."""
+    workout = await db.get_workout_plan(plan_id, user.id)
+    if not workout:
+        raise HTTPException(status_code=404, detail="Workout plan not found")
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(status_code=402, detail="Out of token fuel — refill to build a matching diet.")
+    cal_prefs = await db.get_or_create_calendar_prefs(user.id)
+    diet_plan, events_created = await generate_matching_diet_for_workout(
+        user.id, workout, timezone_name=cal_prefs.timezone
+    )
+    reply = (
+        f"შეიქმნა ვარჯიშთან სინქრონიზებული დიეტა „{diet_plan.title}“ ({events_created} კვება კალენდარში)!"
+        if diet_plan.lang == "ka"
+        else f"Built matching diet “{diet_plan.title}” synced to your training & rest days ({events_created} meals added to calendar)!"
+    )
+    return DietPlanActionResponse(plan=diet_plan, calendar_events_created=events_created, agent_reply=reply)
+
+
+@app.post("/api/workout-plans/snap-equipment", response_model=SnapEquipmentResponse)
+async def snap_gym_equipment_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    mode: str = Form("explain"),
+    instruction: str = Form(""),
+    attach_to_calendar: bool = Form(True),
+    timezone_name: str = Form("Asia/Tbilisi"),
+    lang: str = Form("en"),
+    user: UserProfile = Depends(get_current_user),
+) -> SnapEquipmentResponse:
+    img_bytes = await file.read()
+    if not img_bytes:
+        raise HTTPException(status_code=400, detail="Empty image upload.")
+    if len(img_bytes) > 12 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image too large (max 12MB).")
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(status_code=402, detail="Out of token fuel — refill to use Vision Coach.")
+
+    safe_mode: str = "build_workout" if mode == "build_workout" else "explain"
+    req_lang = _req_lang(request, lang if lang in ("en", "ka") else None, instruction)
+    return await analyze_gym_equipment_snap(
+        user.id,
+        img_bytes,
+        mime_type=file.content_type or "image/jpeg",
+        mode=safe_mode,  # type: ignore[arg-type]
+        instruction=instruction,
+        attach_to_calendar=attach_to_calendar,
+        timezone_name=timezone_name,
+        lang=req_lang,
+    )
+
+
+@app.delete("/api/workout-plans/{plan_id}")
+async def delete_workout_plan_endpoint(
+    plan_id: str,
+    remove_calendar_events: bool = True,
+    user: UserProfile = Depends(get_current_user),
+) -> dict[str, str]:
+    plan = await db.get_workout_plan(plan_id, user.id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Workout plan not found")
+    if remove_calendar_events and plan.calendar_attached:
+        await detach_workout_plan_from_calendar(user.id, plan)
+    await db.delete_workout_plan(plan_id, user.id)
+    all_plans = await db.list_workout_plans(user.id)
+    await event_bus.publish(
+        user.id, "workout.updated", {"plans": [p.model_dump(mode="json") for p in all_plans]}
     )
     return {"status": "deleted", "id": plan_id}
 

@@ -5,6 +5,7 @@ import {
   Brain,
   CalendarDays,
   CheckCircle2,
+  Dumbbell,
   Flame,
   HardDrive,
   Loader2,
@@ -13,7 +14,6 @@ import {
   RotateCcw,
   Sparkles,
   StickyNote,
-  UtensilsCrossed,
   X,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
@@ -38,12 +38,13 @@ import {
   type UserDecision,
   type UserProfile,
   type WatcherItem,
+  type WorkoutPlan,
 } from './api/client'
 import { AgentGate } from './components/AgentGate'
 import { AgentIdentityMenu } from './components/AgentIdentityMenu'
+import { BodyStudio } from './components/BodyStudio'
 import { BriefingCard } from './components/BriefingCard'
 import { CalendarWorkspace } from './components/CalendarWorkspace'
-import { DietWorkspace } from './components/DietWorkspace'
 import { InstallPwaBanner } from './components/InstallPwaBanner'
 import { IntentBar } from './components/IntentBar'
 import { MemoryDrawer } from './components/MemoryDrawer'
@@ -89,6 +90,7 @@ function AuthenticatedApp() {
   const [calendarPrefs, setCalendarPrefs] = useState<CalendarPrefs | null>(null)
   const [notes, setNotes] = useState<QuickNote[]>([])
   const [dietPlans, setDietPlans] = useState<DietPlan[]>([])
+  const [workoutPlans, setWorkoutPlans] = useState<WorkoutPlan[]>([])
   const [briefing, setBriefing] = useState<MorningBriefing | null>(null)
   const [briefingPrefs, setBriefingPrefs] = useState<BriefingPrefs | null>(null)
   const [watchers, setWatchers] = useState<WatcherItem[]>([])
@@ -155,6 +157,7 @@ function AuthenticatedApp() {
     setCalendarPrefs(null)
     setNotes([])
     setDietPlans([])
+    setWorkoutPlans([])
     setBriefing(null)
     setBriefingPrefs(null)
     setWatchers([])
@@ -226,6 +229,7 @@ function AuthenticatedApp() {
       setCalendarPrefs(snap.calendar_prefs || null)
       setNotes(snap.notes || [])
       setDietPlans(snap.diet_plans || [])
+      setWorkoutPlans(snap.workout_plans || [])
       setBriefing(snap.briefing || null)
       setBriefingPrefs(snap.briefing_prefs || null)
       setWatchers(snap.watchers || [])
@@ -335,6 +339,15 @@ function AuthenticatedApp() {
       try {
         const data = JSON.parse((e as MessageEvent).data) as { plans?: DietPlan[] }
         if (data.plans) setDietPlans(data.plans)
+      } catch {
+        // ignore
+      }
+    })
+
+    es.addEventListener('workout.updated', (e) => {
+      try {
+        const data = JSON.parse((e as MessageEvent).data) as { plans?: WorkoutPlan[] }
+        if (data.plans) setWorkoutPlans(data.plans)
       } catch {
         // ignore
       }
@@ -627,7 +640,7 @@ function AuthenticatedApp() {
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <LanguageToggle />
 
-            {/* Agentic Diet & Meal Studio Toggle */}
+            {/* Unified Fit / Body Studio Toggle (Diet <-> Gym in one clean button!) */}
             <button
               type="button"
               onClick={() => {
@@ -638,18 +651,18 @@ function AuthenticatedApp() {
                 setDietOpen((v) => !v)
                 setMobileTab('stage')
               }}
-              aria-label={t('diet')}
+              aria-label={t('fit')}
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition sm:px-3 ${
                 dietOpen
                   ? 'border-emerald-400/50 bg-emerald-400/18 text-emerald-100'
                   : 'border-white/[0.1] bg-white/[0.03] text-zinc-200 hover:border-emerald-400/35 hover:text-emerald-100'
               }`}
             >
-              <UtensilsCrossed className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-              <span className="hidden sm:inline">{t('diet')}</span>
-              {dietPlans.length > 0 && (
+              <Dumbbell className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+              <span className="hidden sm:inline">{t('fit')}</span>
+              {dietPlans.length + workoutPlans.length > 0 && (
                 <span className="rounded-full bg-emerald-400/20 px-1.5 py-0.2 font-mono text-[10px] text-emerald-200">
-                  {dietPlans.length}
+                  {dietPlans.length + workoutPlans.length}
                 </span>
               )}
             </button>
@@ -924,9 +937,11 @@ function AuthenticatedApp() {
         <main className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 sm:gap-6 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_330px]">
           <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab === 'handled' && !selectedDossier && !calendarOpen && !notesOpen && !radarOpen && !dietOpen ? 'hidden lg:block' : ''}`}>
             {dietOpen ? (
-              <DietWorkspace
-                plans={dietPlans}
-                onPlansChange={setDietPlans}
+              <BodyStudio
+                dietPlans={dietPlans}
+                workoutPlans={workoutPlans}
+                onDietPlansChange={setDietPlans}
+                onWorkoutPlansChange={setWorkoutPlans}
                 onOpenCalendar={() => {
                   setDietOpen(false)
                   setCalendarOpen(true)

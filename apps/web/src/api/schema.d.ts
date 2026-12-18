@@ -1270,6 +1270,166 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/diet-plans/{plan_id}/match-workout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Match Workout From Diet
+         * @description Diet -> Gym Brain Sync: generate a matching workout split tailored to this Diet Plan.
+         */
+        post: operations["match_workout_from_diet_api_diet_plans__plan_id__match_workout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workout-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Workout Plans Endpoint */
+        get: operations["list_workout_plans_endpoint_api_workout_plans_get"];
+        put?: never;
+        /** Create Workout Plan Endpoint */
+        post: operations["create_workout_plan_endpoint_api_workout_plans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workout-plans/{plan_id}/attach-calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach Workout Calendar Endpoint */
+        post: operations["attach_workout_calendar_endpoint_api_workout_plans__plan_id__attach_calendar_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workout-plans/{plan_id}/detach-calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Detach Workout Calendar Endpoint */
+        post: operations["detach_workout_calendar_endpoint_api_workout_plans__plan_id__detach_calendar_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workout-plans/{plan_id}/log-set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Log Workout Set Endpoint */
+        post: operations["log_workout_set_endpoint_api_workout_plans__plan_id__log_set_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workout-plans/{plan_id}/coach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Coach Adjust Workout Endpoint */
+        post: operations["coach_adjust_workout_endpoint_api_workout_plans__plan_id__coach_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workout-plans/{plan_id}/match-diet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Match Diet From Workout
+         * @description Gym -> Diet Brain Sync: generate a matching diet aligned to training days, gym time & rest days.
+         */
+        post: operations["match_diet_from_workout_api_workout_plans__plan_id__match_diet_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workout-plans/snap-equipment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Snap Gym Equipment Endpoint */
+        post: operations["snap_gym_equipment_endpoint_api_workout_plans_snap_equipment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workout-plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Workout Plan Endpoint */
+        delete: operations["delete_workout_plan_endpoint_api_workout_plans__plan_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -1350,7 +1510,7 @@ export interface components {
              * @default info
              * @enum {string}
              */
-            step_type: "info" | "search" | "memory" | "card" | "done" | "error" | "calendar" | "note" | "diet";
+            step_type: "info" | "search" | "memory" | "card" | "done" | "error" | "calendar" | "note" | "diet" | "workout";
             /**
              * Created At
              * Format: date-time
@@ -1405,6 +1565,15 @@ export interface components {
         AttachDietCalendarRequest: {
             /** Start Date */
             start_date?: string | null;
+            /** Timezone */
+            timezone?: string | null;
+        };
+        /** AttachWorkoutCalendarRequest */
+        AttachWorkoutCalendarRequest: {
+            /** Start Date */
+            start_date?: string | null;
+            /** Preferred Time */
+            preferred_time?: string | null;
             /** Timezone */
             timezone?: string | null;
         };
@@ -1578,6 +1747,39 @@ export interface components {
             audio: string;
             /** Lang */
             lang?: string | null;
+        };
+        /** Body_snap_gym_equipment_endpoint_api_workout_plans_snap_equipment_post */
+        Body_snap_gym_equipment_endpoint_api_workout_plans_snap_equipment_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /**
+             * Mode
+             * @default explain
+             */
+            mode: string;
+            /**
+             * Instruction
+             * @default
+             */
+            instruction: string;
+            /**
+             * Attach To Calendar
+             * @default true
+             */
+            attach_to_calendar: boolean;
+            /**
+             * Timezone Name
+             * @default Asia/Tbilisi
+             */
+            timezone_name: string;
+            /**
+             * Lang
+             * @default en
+             */
+            lang: string;
         };
         /** Body_snap_to_agent_api_snap_post */
         Body_snap_to_agent_api_snap_post: {
@@ -1906,6 +2108,34 @@ export interface components {
              */
             recommended: boolean;
         };
+        /** CoachAdjustWorkoutRequest */
+        CoachAdjustWorkoutRequest: {
+            /** Day Number */
+            day_number: number;
+            /** Instruction */
+            instruction: string;
+            /** Exercise Id */
+            exercise_id?: string | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** CoachAdjustWorkoutResponse */
+        CoachAdjustWorkoutResponse: {
+            plan: components["schemas"]["WorkoutPlan"];
+            /** Agent Reply */
+            agent_reply: string;
+            /** Swapped Exercise Name */
+            swapped_exercise_name?: string | null;
+            /**
+             * Logged Sets Count
+             * @default 0
+             */
+            logged_sets_count: number;
+        };
         /** ConfirmCardPayload */
         ConfirmCardPayload: {
             /**
@@ -2050,7 +2280,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "note" | "dossier" | "diet";
+            kind: "note" | "dossier" | "diet" | "workout";
             /** Source Id */
             source_id: string;
         };
@@ -2064,7 +2294,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "note" | "dossier" | "diet";
+            kind: "note" | "dossier" | "diet" | "workout";
             /** Title */
             title: string;
         };
@@ -2084,6 +2314,35 @@ export interface components {
              * @default true
              */
             check_now: boolean;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** CreateWorkoutPlanRequest */
+        CreateWorkoutPlanRequest: {
+            /** Prompt */
+            prompt: string;
+            /** Days Count */
+            days_count?: number | null;
+            /**
+             * Preferred Time
+             * @default 18:30
+             */
+            preferred_time: string;
+            /** Start Date */
+            start_date?: string | null;
+            /**
+             * Attach To Calendar
+             * @default true
+             */
+            attach_to_calendar: boolean;
+            /** Linked Diet Plan Id */
+            linked_diet_plan_id?: string | null;
+            /** Timezone */
+            timezone?: string | null;
             /**
              * Lang
              * @default en
@@ -2264,6 +2523,8 @@ export interface components {
              * @default 0
              */
             calendar_events_count: number;
+            /** Linked Workout Plan Id */
+            linked_workout_plan_id?: string | null;
             /**
              * Lang
              * @default en
@@ -2485,6 +2746,24 @@ export interface components {
              * @default PQ-v1 · ML-DSA-65 (FIPS 204) + scrypt-512 + SHA3-512
              */
             crypto_suite: string;
+        };
+        /** LogWorkoutSetRequest */
+        LogWorkoutSetRequest: {
+            /** Day Number */
+            day_number: number;
+            /** Exercise Id */
+            exercise_id: string;
+            /** Set Number */
+            set_number: number;
+            /** Weight Kg */
+            weight_kg?: number | null;
+            /** Reps */
+            reps?: number | null;
+            /**
+             * Completed
+             * @default true
+             */
+            completed: boolean;
         };
         /** MemoryItem */
         MemoryItem: {
@@ -2896,7 +3175,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "note" | "dossier" | "diet";
+            kind: "note" | "dossier" | "diet" | "workout";
             /** Title */
             title: string;
             /**
@@ -2922,6 +3201,7 @@ export interface components {
             note?: components["schemas"]["QuickNote"] | null;
             dossier?: components["schemas"]["FinalArtifact"] | null;
             diet_plan?: components["schemas"]["DietPlan"] | null;
+            workout_plan?: components["schemas"]["WorkoutPlan"] | null;
         };
         /** PushStatusResponse */
         PushStatusResponse: {
@@ -3032,6 +3312,29 @@ export interface components {
             /** Agent Reply */
             agent_reply: string;
         };
+        /** SnapEquipmentResponse */
+        SnapEquipmentResponse: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "explain" | "build_workout";
+            /** Equipment Detected */
+            equipment_detected?: string[];
+            /** Agent Reply */
+            agent_reply: string;
+            /**
+             * Machine Guide Markdown
+             * @default
+             */
+            machine_guide_markdown: string;
+            created_plan?: components["schemas"]["WorkoutPlan"] | null;
+            /**
+             * Calendar Events Created
+             * @default 0
+             */
+            calendar_events_created: number;
+        };
         /** SnapResultResponse */
         SnapResultResponse: {
             /**
@@ -3074,6 +3377,8 @@ export interface components {
             notes?: components["schemas"]["QuickNote"][];
             /** Diet Plans */
             diet_plans?: components["schemas"]["DietPlan"][];
+            /** Workout Plans */
+            workout_plans?: components["schemas"]["WorkoutPlan"][];
             briefing?: components["schemas"]["MorningBriefing"] | null;
             briefing_prefs?: components["schemas"]["BriefingPrefs"] | null;
             /** Watchers */
@@ -3516,6 +3821,217 @@ export interface components {
         WatchersListResponse: {
             /** Watchers */
             watchers?: components["schemas"]["WatcherItem"][];
+        };
+        /** WorkoutDay */
+        WorkoutDay: {
+            /** Day Number */
+            day_number: number;
+            /** Date Iso */
+            date_iso: string;
+            /**
+             * Is Rest Day
+             * @default false
+             */
+            is_rest_day: boolean;
+            /**
+             * Focus
+             * @default
+             */
+            focus: string;
+            /**
+             * Time Local
+             * @default 18:30
+             */
+            time_local: string;
+            /**
+             * Duration Mins
+             * @default 50
+             */
+            duration_mins: number;
+            /** Warmup */
+            warmup?: string[];
+            /** Exercises */
+            exercises?: components["schemas"]["WorkoutExercise"][];
+            /** Cooldown */
+            cooldown?: string[];
+            /**
+             * Completed
+             * @default false
+             */
+            completed: boolean;
+            /** Calendar Event Id */
+            calendar_event_id?: string | null;
+        };
+        /** WorkoutExercise */
+        WorkoutExercise: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Muscle Group
+             * @default
+             */
+            muscle_group: string;
+            /**
+             * Sets
+             * @default 3
+             */
+            sets: number;
+            /**
+             * Reps Target
+             * @default 8-12
+             */
+            reps_target: string;
+            /**
+             * Rest Secs
+             * @default 90
+             */
+            rest_secs: number;
+            /**
+             * Target Weight Hint
+             * @default
+             */
+            target_weight_hint: string;
+            /** Form Cues */
+            form_cues?: string[];
+            /**
+             * Equipment
+             * @default
+             */
+            equipment: string;
+            /**
+             * Youtube Url
+             * @default
+             */
+            youtube_url: string;
+            /**
+             * Youtube Title
+             * @default
+             */
+            youtube_title: string;
+            /** Set Logs */
+            set_logs?: components["schemas"]["WorkoutSetLog"][];
+        };
+        /** WorkoutPlan */
+        WorkoutPlan: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Raw Prompt
+             * @default
+             */
+            raw_prompt: string;
+            /**
+             * Goal Type
+             * @default hypertrophy
+             * @enum {string}
+             */
+            goal_type: "hypertrophy" | "strength" | "fat_loss" | "athletic" | "home_bodyweight" | "mobility" | "custom";
+            /**
+             * Days Per Week
+             * @default 4
+             */
+            days_per_week: number;
+            /**
+             * Total Days
+             * @default 7
+             */
+            total_days: number;
+            /**
+             * Default Time Local
+             * @default 18:30
+             */
+            default_time_local: string;
+            /** Start Date */
+            start_date: string;
+            /**
+             * Experience Level
+             * @default intermediate
+             */
+            experience_level: string;
+            /**
+             * Equipment Notes
+             * @default
+             */
+            equipment_notes: string;
+            /**
+             * Progression Rule
+             * @default
+             */
+            progression_rule: string;
+            /** Days */
+            days?: components["schemas"]["WorkoutDay"][];
+            /**
+             * Calendar Attached
+             * @default false
+             */
+            calendar_attached: boolean;
+            /**
+             * Calendar Events Count
+             * @default 0
+             */
+            calendar_events_count: number;
+            /** Linked Diet Plan Id */
+            linked_diet_plan_id?: string | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** WorkoutPlanActionResponse */
+        WorkoutPlanActionResponse: {
+            plan: components["schemas"]["WorkoutPlan"];
+            /**
+             * Calendar Events Created
+             * @default 0
+             */
+            calendar_events_created: number;
+            /**
+             * Agent Reply
+             * @default
+             */
+            agent_reply: string;
+        };
+        /** WorkoutPlansListResponse */
+        WorkoutPlansListResponse: {
+            /** Plans */
+            plans?: components["schemas"]["WorkoutPlan"][];
+        };
+        /** WorkoutSetLog */
+        WorkoutSetLog: {
+            /** Set Number */
+            set_number: number;
+            /** Weight Kg */
+            weight_kg?: number | null;
+            /** Reps */
+            reps?: number | null;
+            /**
+             * Completed
+             * @default false
+             */
+            completed: boolean;
+            /** Logged At */
+            logged_at?: string | null;
         };
     };
     responses: never;
@@ -5752,6 +6268,325 @@ export interface operations {
         };
     };
     delete_diet_plan_endpoint_api_diet_plans__plan_id__delete: {
+        parameters: {
+            query?: {
+                remove_calendar_events?: boolean;
+            };
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    match_workout_from_diet_api_diet_plans__plan_id__match_workout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkoutPlanActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_workout_plans_endpoint_api_workout_plans_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkoutPlansListResponse"];
+                };
+            };
+        };
+    };
+    create_workout_plan_endpoint_api_workout_plans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkoutPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkoutPlanActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_workout_calendar_endpoint_api_workout_plans__plan_id__attach_calendar_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachWorkoutCalendarRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkoutPlanActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    detach_workout_calendar_endpoint_api_workout_plans__plan_id__detach_calendar_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkoutPlanActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    log_workout_set_endpoint_api_workout_plans__plan_id__log_set_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LogWorkoutSetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkoutPlan"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    coach_adjust_workout_endpoint_api_workout_plans__plan_id__coach_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoachAdjustWorkoutRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachAdjustWorkoutResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    match_diet_from_workout_api_workout_plans__plan_id__match_diet_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DietPlanActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    snap_gym_equipment_endpoint_api_workout_plans_snap_equipment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_snap_gym_equipment_endpoint_api_workout_plans_snap_equipment_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapEquipmentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_workout_plan_endpoint_api_workout_plans__plan_id__delete: {
         parameters: {
             query?: {
                 remove_calendar_events?: boolean;

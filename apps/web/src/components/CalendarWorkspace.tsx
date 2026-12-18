@@ -737,18 +737,22 @@ export function CalendarWorkspace({
                           )}
 
                           {ev.notes && (() => {
-                            const ytMatch = ev.notes.match(/https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/[^\s]+|youtu\.be\/[^\s]+)/i)
-                            const isRichRecipe = ev.notes.includes('\n') && ev.notes.length > 140
+                            const ytMatches = Array.from(
+                              new Set(
+                                ev.notes.match(/https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/[^\s]+|youtu\.be\/[^\s]+)/gi) || [],
+                              ),
+                            )
+                            const isRichPlan = ev.notes.includes('\n') && ev.notes.length > 140
                             const firstLine = ev.notes.split('\n')[0]
                             return (
                               <div className="mt-1.5 space-y-2">
-                                {isRichRecipe ? (
+                                {isRichPlan ? (
                                   <details className="group rounded-xl border border-white/[0.07] bg-[#0B0C0F]/65 px-3 py-2">
                                     <summary className="cursor-pointer list-none text-xs font-medium text-zinc-300">
                                       <div className="flex items-center justify-between gap-2">
                                         <span className="min-w-0 truncate">{firstLine}</span>
                                         <span className="shrink-0 font-mono text-[10px] text-amber-300 group-open:hidden">
-                                          + Recipe
+                                          + Details
                                         </span>
                                         <span className="hidden shrink-0 font-mono text-[10px] text-zinc-400 group-open:inline">
                                           − Hide
@@ -764,15 +768,22 @@ export function CalendarWorkspace({
                                     {ev.notes}
                                   </p>
                                 )}
-                                {ytMatch && (
-                                  <a
-                                    href={ytMatch[0]}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-3 py-1 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/25"
-                                  >
-                                    <span>▶ {t('diet_watch_youtube')}</span>
-                                  </a>
+                                {ytMatches.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {ytMatches.slice(0, 4).map((url, idx) => (
+                                      <a
+                                        key={url}
+                                        href={url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-3 py-1 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/25"
+                                      >
+                                        <span>
+                                          ▶ {ytMatches.length === 1 ? t('diet_watch_youtube') : `YouTube #${idx + 1}`}
+                                        </span>
+                                      </a>
+                                    ))}
+                                  </div>
                                 )}
                               </div>
                             )

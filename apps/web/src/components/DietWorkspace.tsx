@@ -9,6 +9,7 @@ import {
   ChefHat,
   Clock,
   Droplets,
+  Dumbbell,
   Flame,
   Loader2,
   Play,
@@ -20,7 +21,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react'
-import { api, type DietMeal, type DietPlan } from '../api/client'
+import { api, type DietMeal, type DietPlan, type WorkoutPlan } from '../api/client'
 import { useI18n } from '../i18n/LanguageContext'
 import { SpeakButton } from './SpeakButton'
 import { VoiceRecorderButton } from './VoiceRecorderButton'
@@ -30,6 +31,8 @@ interface DietWorkspaceProps {
   onPlansChange: (nextPlans: DietPlan[]) => void
   onOpenCalendar: () => void
   onBack: () => void
+  embedded?: boolean
+  onWorkoutCreated?: (workoutPlan: WorkoutPlan) => void
 }
 
 const SLOT_EMOJI: Record<string, string> = {
@@ -46,6 +49,8 @@ export function DietWorkspace({
   onPlansChange,
   onOpenCalendar,
   onBack,
+  embedded = false,
+  onWorkoutCreated,
 }: DietWorkspaceProps) {
   const { t } = useI18n()
 
@@ -56,6 +61,7 @@ export function DietWorkspace({
   const [startDate, setStartDate] = useState('')
   const [attachToCalendar, setAttachToCalendar] = useState(true)
   const [creating, setCreating] = useState(false)
+  const [matchingWorkout, setMatchingWorkout] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -190,6 +196,20 @@ export function DietWorkspace({
     }
   }
 
+  const handleMatchWorkout = async (plan: DietPlan) => {
+    if (matchingWorkout) return
+    setMatchingWorkout(true)
+    setErrorMsg(null)
+    try {
+      const res = await api.matchWorkoutFromDiet(plan.id)
+      onWorkoutCreated?.(res.plan)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not build matching workout split')
+    } finally {
+      setMatchingWorkout(false)
+    }
+  }
+
   const presets = [
     { label: t('diet_preset_1_label'), text: t('diet_preset_1_text'), days: 3 },
     { label: t('diet_preset_2_label'), text: t('diet_preset_2_text'), days: 5 },
@@ -208,33 +228,35 @@ export function DietWorkspace({
 
   return (
     <div className="min-w-0 space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <UtensilsCrossed className="h-4 w-4 text-emerald-300" />
-            <h2
-              className="text-2xl tracking-tight text-[#F4F2EC]"
-              style={{ fontFamily: 'var(--font-serif)' }}
-            >
-              {t('diet_title')}
-            </h2>
-            <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2 py-0.5 font-mono text-[10px] text-emerald-200">
-              gpt-6-luna
-            </span>
+      {/* Header (hidden when embedded inside Unified BodyStudio) */}
+      {!embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <UtensilsCrossed className="h-4 w-4 text-emerald-300" />
+              <h2
+                className="text-2xl tracking-tight text-[#F4F2EC]"
+                style={{ fontFamily: 'var(--font-serif)' }}
+              >
+                {t('diet_title')}
+              </h2>
+              <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2 py-0.5 font-mono text-[10px] text-emerald-200">
+                gpt-6-luna
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-zinc-400">{t('diet_subtitle')}</p>
           </div>
-          <p className="mt-0.5 text-xs text-zinc-400">{t('diet_subtitle')}</p>
-        </div>
 
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-white/20 hover:text-white"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>{t('notes_back_stage')}</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-white/20 hover:text-white"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>{t('notes_back_stage')}</span>
+          </button>
+        </div>
+      )}
 
       {/* Diet Plan Builder Card */}
       <div className="rounded-2xl border border-emerald-400/20 bg-[#12151D] p-4 shadow-lg shadow-black/25 sm:p-5">
@@ -459,6 +481,24 @@ export function DietWorkspace({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                {onWorkoutCreated && (
+                  <button
+                    type="button"
+                    disabled={matchingWorkout}
+                    onClick={() => void handleMatchWorkout(selectedPlan)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/40 bg-amber-300/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-300/25 disabled:opacity-50"
+                  >
+                    {matchingWorkout ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Dumbbell className="h-3.5 w-3.5 text-amber-300" />
+                    )}
+                    <span>
+                      {matchingWorkout ? t('diet_matching_workout') : t('diet_match_workout')}
+                    </span>
+                  </button>
+                )}
+
                 <SpeakButton
                   text={`${selectedPlan.title}. ${selectedPlan.summary}. ${selectedPlan.hydration_tip || ''}`}
                   compact

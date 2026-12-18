@@ -39,6 +39,9 @@ from app.schemas.models import (
     UserProfile,
     WatcherItem,
     WatcherStatus,
+    WorkoutDay,
+    WorkoutGoalType,
+    WorkoutPlan,
 )
 
 _card_adapter = TypeAdapter(DecisionCardPayload)
@@ -486,6 +489,39 @@ class Database:
                     grocery_json JSONB NOT NULL DEFAULT '[]'::jsonb,
                     calendar_attached BOOLEAN NOT NULL DEFAULT FALSE,
                     calendar_events_count INT NOT NULL DEFAULT 0,
+                    linked_workout_plan_id TEXT,
+                    lang TEXT NOT NULL DEFAULT 'en',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute("ALTER TABLE diet_plans ADD COLUMN IF NOT EXISTS linked_workout_plan_id TEXT;")
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_diet_plans_user_updated ON diet_plans (user_id, updated_at DESC);"
+            )
+
+            # Agentic Gym Workout Plans (Splits, YouTube form, Progressive Overload & Calendar Sync)
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS workout_plans (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL,
+                    summary TEXT NOT NULL DEFAULT '',
+                    raw_prompt TEXT NOT NULL DEFAULT '',
+                    goal_type TEXT NOT NULL DEFAULT 'hypertrophy',
+                    days_per_week INT NOT NULL DEFAULT 4,
+                    total_days INT NOT NULL DEFAULT 7,
+                    default_time_local TEXT NOT NULL DEFAULT '18:30',
+                    start_date TEXT NOT NULL,
+                    experience_level TEXT NOT NULL DEFAULT 'intermediate',
+                    equipment_notes TEXT NOT NULL DEFAULT '',
+                    progression_rule TEXT NOT NULL DEFAULT '',
+                    days_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    calendar_attached BOOLEAN NOT NULL DEFAULT FALSE,
+                    calendar_events_count INT NOT NULL DEFAULT 0,
+                    linked_diet_plan_id TEXT,
                     lang TEXT NOT NULL DEFAULT 'en',
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -493,7 +529,7 @@ class Database:
                 """
             )
             await conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_diet_plans_user_updated ON diet_plans (user_id, updated_at DESC);"
+                "CREATE INDEX IF NOT EXISTS idx_workout_plans_user_updated ON workout_plans (user_id, updated_at DESC);"
             )
 
     # ---------- Users & Sessions ----------
@@ -2553,6 +2589,7 @@ class Database:
             grocery_list=groceries,
             calendar_attached=bool(row.get("calendar_attached", False)),
             calendar_events_count=int(row.get("calendar_events_count") or 0),
+            linked_workout_plan_id=row.get("linked_workout_plan_id"),
             lang="ka" if row.get("lang") == "ka" else "en",
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -2661,6 +2698,7 @@ class Database:
         grocery_list: list[DietGroceryItem] | None = None,
         calendar_attached: bool | None = None,
         calendar_events_count: int | None = None,
+        linked_workout_plan_id: str | None = None,
     ) -> DietPlan | None:
         assert self.pool is not None
         fields: list[str] = ["updated_at = NOW()"]
@@ -2680,6 +2718,9 @@ class Database:
         if calendar_events_count is not None:
             fields.append("calendar_events_count = %s")
             params.append(calendar_events_count)
+        if linked_workout_plan_id is not None:
+            fields.append("linked_workout_plan_id = %s")
+            params.append(linked_workout_plan_id)
         params.extend([plan_id, user_id])
         async with self.pool.connection() as conn:
             cur = await conn.execute(
@@ -2708,6 +2749,187 @@ class Database:
                 (user_id, event_ids),
             )
             return cur.rowcount
+
+    # ---------- Agentic Gym Workout Plans ----------
+
+    @staticmethod
+    def _row_to_workout_plan(row: dict[str, Any]) -> WorkoutPlan:
+        days: list[WorkoutDay] = []
+        for d in (row.get("days_json") or []):
+            try:
+                days.append(WorkoutDay.model_validate(d))
+            except Exception:
+                pass
+        gt = str(row.get("goal_type") or "hypertrophy")
+        if gt not in (
+            "hypertrophy", "strength", "fat_loss", "athletic", "home_bodyweight", "mobility", "custom"
+        ):
+            gt = "hypertrophy"
+        return WorkoutPlan(
+            id=row["id"],
+            title=row["title"],
+            summary=row.get("summary") or "",
+            raw_prompt=row.get("raw_prompt") or "",
+            goal_type=gt,  # type: ignore[arg-type]
+            days_per_week=int(row.get("days_per_week") or 4),
+            total_days=int(row.get("total_days") or len(days) or 7),
+            default_time_local=str(row.get("default_time_local") or "18:30"),
+            start_date=str(row["start_date"]),
+            experience_level=str(row.get("experience_level") or "intermediate"),
+            equipment_notes=row.get("equipment_notes") or "",
+            progression_rule=row.get("progression_rule") or "",
+            days=days,
+            calendar_attached=bool(row.get("calendar_attached", False)),
+            calendar_events_count=int(row.get("calendar_events_count") or 0),
+            linked_diet_plan_id=row.get("linked_diet_plan_id"),
+            lang="ka" if row.get("lang") == "ka" else "en",
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    async def list_workout_plans(self, user_id: str, limit: int = 20) -> list[WorkoutPlan]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT * FROM workout_plans
+                WHERE user_id = %s
+                ORDER BY updated_at DESC
+                LIMIT %s;
+                """,
+                (user_id, limit),
+            )
+            rows = await cur.fetchall()
+        return [self._row_to_workout_plan(r) for r in rows]
+
+    async def get_workout_plan(self, plan_id: str, user_id: str) -> WorkoutPlan | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM workout_plans WHERE id = %s AND user_id = %s;",
+                (plan_id, user_id),
+            )
+            row = await cur.fetchone()
+        return self._row_to_workout_plan(row) if row else None
+
+    async def create_workout_plan(
+        self,
+        *,
+        user_id: str,
+        title: str,
+        summary: str,
+        raw_prompt: str,
+        goal_type: WorkoutGoalType,
+        days_per_week: int,
+        total_days: int,
+        default_time_local: str,
+        start_date: str,
+        experience_level: str,
+        equipment_notes: str,
+        progression_rule: str,
+        days: list[WorkoutDay],
+        calendar_attached: bool = False,
+        calendar_events_count: int = 0,
+        linked_diet_plan_id: str | None = None,
+        lang: str = "en",
+    ) -> WorkoutPlan:
+        assert self.pool is not None
+        wid = f"wrk_{uuid.uuid4().hex[:12]}"
+        now = datetime.now(timezone.utc)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO workout_plans (
+                    id, user_id, title, summary, raw_prompt, goal_type, days_per_week, total_days,
+                    default_time_local, start_date, experience_level, equipment_notes, progression_rule,
+                    days_json, calendar_attached, calendar_events_count, linked_diet_plan_id,
+                    lang, created_at, updated_at
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
+                    %s::jsonb, %s, %s, %s,
+                    %s, %s, %s
+                )
+                RETURNING *;
+                """,
+                (
+                    wid,
+                    user_id,
+                    title,
+                    summary,
+                    raw_prompt,
+                    goal_type,
+                    days_per_week,
+                    total_days,
+                    default_time_local,
+                    start_date,
+                    experience_level,
+                    equipment_notes,
+                    progression_rule,
+                    json.dumps([d.model_dump() for d in days]),
+                    calendar_attached,
+                    calendar_events_count,
+                    linked_diet_plan_id,
+                    "ka" if lang == "ka" else "en",
+                    now,
+                    now,
+                ),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return self._row_to_workout_plan(row)
+
+    async def update_workout_plan(
+        self,
+        plan_id: str,
+        user_id: str,
+        *,
+        start_date: str | None = None,
+        default_time_local: str | None = None,
+        days: list[WorkoutDay] | None = None,
+        calendar_attached: bool | None = None,
+        calendar_events_count: int | None = None,
+        linked_diet_plan_id: str | None = None,
+    ) -> WorkoutPlan | None:
+        assert self.pool is not None
+        fields: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+        if start_date is not None:
+            fields.append("start_date = %s")
+            params.append(start_date)
+        if default_time_local is not None:
+            fields.append("default_time_local = %s")
+            params.append(default_time_local)
+        if days is not None:
+            fields.append("days_json = %s::jsonb")
+            params.append(json.dumps([d.model_dump() for d in days]))
+        if calendar_attached is not None:
+            fields.append("calendar_attached = %s")
+            params.append(calendar_attached)
+        if calendar_events_count is not None:
+            fields.append("calendar_events_count = %s")
+            params.append(calendar_events_count)
+        if linked_diet_plan_id is not None:
+            fields.append("linked_diet_plan_id = %s")
+            params.append(linked_diet_plan_id)
+        params.extend([plan_id, user_id])
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE workout_plans SET {', '.join(fields)} WHERE id = %s AND user_id = %s RETURNING *;",
+                tuple(params),
+            )
+            row = await cur.fetchone()
+        return self._row_to_workout_plan(row) if row else None
+
+    async def delete_workout_plan(self, plan_id: str, user_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM workout_plans WHERE id = %s AND user_id = %s;",
+                (plan_id, user_id),
+            )
+            return cur.rowcount > 0
 
 
 db = Database()
