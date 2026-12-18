@@ -52,14 +52,21 @@ export function TokenFuelDrawer({
             {wallet && (
               <>
                 <div className="mt-5 rounded-2xl border border-white/[0.09] bg-[#161922] p-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="rounded-full border border-amber-300/30 bg-amber-300/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-200">
-                      {wallet.plan_tier} · {t('plan_suffix')}
+                      {wallet.plan_tier.replace('_monthly', ' monthly')} · {t('plan_suffix')}
                     </span>
                     <span className="font-mono text-[10px] text-zinc-500">
                       {wallet.bog_mode === 'live' ? t('bog_live') : t('bog_sandbox')}
                     </span>
                   </div>
+
+                  {wallet.subscription_status === 'active' && wallet.subscription_expires_at && (
+                    <p className="mt-2 font-mono text-[10px] text-emerald-300">
+                      ✓ Active membership until{' '}
+                      {new Date(wallet.subscription_expires_at).toLocaleDateString()}
+                    </p>
+                  )}
 
                   <div className="mt-3 flex items-baseline justify-between">
                     <div>

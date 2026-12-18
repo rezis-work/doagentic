@@ -280,7 +280,7 @@ export const api = {
     }),
 
   startBogCheckout: (
-    plan_id: 'spark' | 'pro' | 'studio',
+    plan_id: 'spark' | 'pro_monthly' | 'studio_monthly' | 'pro' | 'studio',
     goal_id?: string | null,
     pending_intent?: string | null,
   ) =>

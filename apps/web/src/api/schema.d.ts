@@ -1523,7 +1523,7 @@ export interface components {
              * Plan Id
              * @enum {string}
              */
-            plan_id: "spark" | "pro" | "studio";
+            plan_id: "spark" | "pro_monthly" | "studio_monthly" | "pro" | "studio";
             /** Goal Id */
             goal_id?: string | null;
             /** Pending Intent */
@@ -1686,6 +1686,12 @@ export interface components {
              * @default GEL
              */
             currency: string;
+            /**
+             * Billing Cycle
+             * @default one_time
+             * @enum {string}
+             */
+            billing_cycle: "monthly" | "one_time";
             /** Tagline */
             tagline: string;
             /** Highlights */
@@ -3474,6 +3480,14 @@ export interface components {
              * @enum {string}
              */
             bog_mode: "live" | "sandbox";
+            /**
+             * Subscription Status
+             * @default none
+             * @enum {string}
+             */
+            subscription_status: "none" | "active" | "expired";
+            /** Subscription Expires At */
+            subscription_expires_at?: string | null;
             /** Recent Usage */
             recent_usage?: components["schemas"]["TokenUsageEntry"][];
             /** Orders */

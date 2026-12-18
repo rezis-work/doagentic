@@ -48,7 +48,7 @@ from app.auth.voiceprint import (
     voice_match_threshold_for_samples,
 )
 from app.billing.bog import bog_client
-from app.billing.plans import TOKEN_PACKS, is_billing_intent, pack_to_dict
+from app.billing.plans import TOKEN_PACKS, is_billing_intent, pack_to_dict, resolve_pack
 from app.calendar.agent import maybe_auto_schedule_from_goal, run_calendar_agent_command
 from app.calendar.ics_feed import build_ics_feed
 from app.calendar.scheduler import calendar_reminder_loop
@@ -1741,7 +1741,7 @@ async def _finalize_paid_order(order_id: str) -> tuple[dict[str, Any] | None, To
 
     if newly_fulfilled:
         await event_bus.publish(user_id, "tokens.updated", wallet.model_dump(mode="json"))
-        pack = TOKEN_PACKS.get(str(row["plan_id"]))
+        pack = resolve_pack(str(row["plan_id"]))
         pack_name = pack.name if pack else str(row["plan_id"]).title()
         tokens_added = int(row["tokens_amount"])
         amount_gel = float(row["amount_gel"])
@@ -1881,7 +1881,7 @@ async def billing_checkout(
     user: UserProfile = Depends(get_current_user),
 ) -> AgenticCheckoutResponse:
     lang = _req_lang(request, payload.lang)
-    pack = TOKEN_PACKS.get(payload.plan_id)
+    pack = resolve_pack(payload.plan_id)
     if not pack:
         raise HTTPException(status_code=400, detail="Unknown token pack")
 
@@ -3115,8 +3115,13 @@ async def voice_speak(
     payload: SpeakRequest,
     user: UserProfile = Depends(get_current_user),
 ) -> Response:
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(status_code=402, detail="Out of token fuel — refill to use Talk-Back audio.")
     try:
         mp3 = await synthesize_speech_mp3(payload.text, voice=payload.voice)
+        next_wallet = await db.record_token_usage(user.id, None, "voice_tts", 0, 350)
+        await event_bus.publish(user.id, "tokens.updated", next_wallet.model_dump(mode="json"))
         return Response(content=mp3, media_type="audio/mpeg")
     except Exception as exc:
         logger.exception("TTS synthesis failed for user %s", user.id)

@@ -129,6 +129,7 @@ class BillingPackOption(BaseModel):
     tokens: int
     amount_gel: float
     currency: str = "GEL"
+    billing_cycle: Literal["monthly", "one_time"] = "one_time"
     tagline: str
     highlights: list[str] = Field(default_factory=list)
     recommended: bool = False
@@ -306,12 +307,14 @@ class TokenWallet(BaseModel):
     tokens_remaining: int
     pct_used: float
     bog_mode: Literal["live", "sandbox"]
+    subscription_status: Literal["none", "active", "expired"] = "none"
+    subscription_expires_at: datetime | None = None
     recent_usage: list[TokenUsageEntry] = Field(default_factory=list)
     orders: list[PaymentOrderSummary] = Field(default_factory=list)
 
 
 class AgenticCheckoutRequest(BaseModel):
-    plan_id: Literal["spark", "pro", "studio"]
+    plan_id: Literal["spark", "pro_monthly", "studio_monthly", "pro", "studio"]
     goal_id: str | None = None
     pending_intent: str | None = None
     lang: LangCode = "en"

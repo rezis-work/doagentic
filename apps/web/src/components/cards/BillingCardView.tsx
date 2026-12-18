@@ -44,7 +44,7 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
 
   const pct = Math.min(100, Math.round((card.tokens_used / Math.max(1, card.tokens_limit)) * 100))
 
-  const startCheckout = async (planId: 'spark' | 'pro' | 'studio') => {
+  const startCheckout = async (planId: 'spark' | 'pro_monthly' | 'studio_monthly' | 'pro' | 'studio') => {
     setLoadingPlan(planId)
     setErrMsg(null)
     try {
@@ -241,12 +241,16 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
                         )}
                       </div>
 
-                      <div className="mt-2 flex items-baseline gap-1.5">
+                      <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
                         <span className="font-mono text-xl font-semibold text-[#F4F2EC]">
                           {pack.amount_gel.toFixed(0)} ₾
+                          {pack.billing_cycle === 'monthly' && (
+                            <span className="text-xs font-normal text-zinc-400">/mo</span>
+                          )}
                         </span>
                         <span className="font-mono text-xs text-emerald-300">
-                          +{formatTokens(pack.tokens)} tokens
+                          +{formatTokens(pack.tokens)}
+                          {pack.billing_cycle === 'monthly' ? '/mo' : ''}
                         </span>
                       </div>
 
@@ -265,7 +269,11 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
                     <button
                       type="button"
                       disabled={Boolean(loadingPlan) || busy}
-                      onClick={() => void startCheckout(pack.id as 'spark' | 'pro' | 'studio')}
+                      onClick={() =>
+                        void startCheckout(
+                          pack.id as 'spark' | 'pro_monthly' | 'studio_monthly' | 'pro' | 'studio',
+                        )
+                      }
                       className={`mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:opacity-40 ${
                         pack.recommended
                           ? 'bg-[#F96302] text-white hover:bg-[#ff741a]'
@@ -280,7 +288,7 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
                       <span>
                         {isLoading
                           ? t('opening_bog')
-                          : `${t('pay_bog_prefix')} ${pack.amount_gel.toFixed(0)} ₾ · BOG`}
+                          : `${t('pay_bog_prefix')} ${pack.amount_gel.toFixed(0)} ₾${pack.billing_cycle === 'monthly' ? '/mo' : ''} · BOG`}
                       </span>
                     </button>
                   </div>

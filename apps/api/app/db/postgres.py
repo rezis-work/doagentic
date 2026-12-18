@@ -109,6 +109,8 @@ class Database:
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_tier TEXT NOT NULL DEFAULT 'free';")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_limit BIGINT NOT NULL DEFAULT 50000;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_used BIGINT NOT NULL DEFAULT 0;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status TEXT NOT NULL DEFAULT 'none';")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_expires_at TIMESTAMPTZ;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS voiceprint_json JSONB;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS handle TEXT;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS secret_prompt_enc TEXT;")
@@ -1168,13 +1170,24 @@ class Database:
         assert self.pool is not None
         async with self.pool.connection() as conn:
             u_cur = await conn.execute(
-                "SELECT plan_tier, tokens_limit, tokens_used FROM users WHERE id = %s;",
+                """
+                SELECT plan_tier, tokens_limit, tokens_used, subscription_status, subscription_expires_at
+                FROM users WHERE id = %s;
+                """,
                 (user_id,),
             )
             urow = await u_cur.fetchone()
             plan_tier = str(urow["plan_tier"]) if urow else "free"
             tokens_limit = int(urow["tokens_limit"]) if urow else 50_000
             tokens_used = int(urow["tokens_used"]) if urow else 0
+            sub_status_raw = str(urow.get("subscription_status") or "none") if urow else "none"
+            sub_exp = urow.get("subscription_expires_at") if urow else None
+            if sub_exp and sub_exp < datetime.now(timezone.utc):
+                sub_status = "expired"
+            elif sub_status_raw in ("active", "expired"):
+                sub_status = sub_status_raw
+            else:
+                sub_status = "none"
 
             l_cur = await conn.execute(
                 """
@@ -1210,6 +1223,8 @@ class Database:
             tokens_remaining=remaining,
             pct_used=pct_used,
             bog_mode="live" if self.settings.bog_live_enabled else "sandbox",
+            subscription_status=sub_status,  # type: ignore[arg-type]
+            subscription_expires_at=sub_exp,
             recent_usage=[TokenUsageEntry.model_validate(r) for r in lrows],
             orders=[
                 PaymentOrderSummary(
@@ -1353,15 +1368,30 @@ class Database:
             )
             row = await cur.fetchone()
             if row:
-                await conn.execute(
-                    """
-                    UPDATE users
-                    SET tokens_limit = tokens_limit + %s,
-                        plan_tier = %s
-                    WHERE id = %s;
-                    """,
-                    (int(row["tokens_amount"]), str(row["plan_id"]), str(row["user_id"])),
-                )
+                pid = str(row["plan_id"])
+                is_monthly = pid.endswith("_monthly")
+                if is_monthly:
+                    await conn.execute(
+                        """
+                        UPDATE users
+                        SET tokens_limit = tokens_limit + %s,
+                            plan_tier = %s,
+                            subscription_status = 'active',
+                            subscription_expires_at = GREATEST(COALESCE(subscription_expires_at, NOW()), NOW()) + INTERVAL '30 days'
+                        WHERE id = %s;
+                        """,
+                        (int(row["tokens_amount"]), pid, str(row["user_id"])),
+                    )
+                else:
+                    await conn.execute(
+                        """
+                        UPDATE users
+                        SET tokens_limit = tokens_limit + %s,
+                            plan_tier = CASE WHEN subscription_status = 'active' THEN plan_tier ELSE %s END
+                        WHERE id = %s;
+                        """,
+                        (int(row["tokens_amount"]), pid, str(row["user_id"])),
+                    )
                 return row, True
 
             cur2 = await conn.execute("SELECT * FROM payment_orders WHERE id = %s;", (order_id,))
