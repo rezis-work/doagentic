@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from datetime import date, datetime, timedelta, timezone
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
@@ -106,7 +106,15 @@ class _DietPlanDraft(BaseModel):
     hydration_tip: str = Field(description="1 practical daily hydration & timing tip")
     days: list[_DietDayDraft]
     grocery_list: list[_DietGroceryDraft] = Field(
-        description="Consolidated shopping list for the entire plan (10-28 items)"
+        description="Consolidated shopping list for these days (8-18 items)"
+    )
+
+
+class _DietDaysChunkDraft(BaseModel):
+    days: list[_DietDayDraft]
+    grocery_items: list[_DietGroceryDraft] = Field(
+        default_factory=list,
+        description="Key grocery items needed specifically for these days (5-12 items)",
     )
 
 
@@ -309,54 +317,123 @@ async def generate_diet_plan(
         f"Design a deeply practical, delicious, realistic {n_days}-day diet plan tailored strictly to the user's request.\n"
         f"{cal_hint}\n"
         "Requirements:\n"
-        f"- Generate EXACTLY {n_days} day(s) (`day_number` 1 through {n_days}).\n"
-        "- Each day must include 3 to 5 well-timed meals (`time_local` in HH:MM, e.g. 08:30, 12:30, 16:00, 19:30).\n"
-        "- Every meal MUST have realistic macros (calories, protein_g, carbs_g, fat_g), exact measured ingredients, "
-        "clear step-by-step cooking instructions that a real person can follow immediately, a practical chef tip, "
-        "and a clean English `youtube_search_query` for finding a cooking tutorial.\n"
+        "- Each day must include 3 to 4 well-timed meals (`time_local` in HH:MM, e.g. 08:30, 13:00, 16:30, 19:30).\n"
+        "- Every meal MUST have realistic macros (calories, protein_g, carbs_g, fat_g), 4-6 concise measured ingredients, "
+        "3-4 short, clear cooking steps, a 1-line chef tip, and a clean English `youtube_search_query` (3-6 words).\n"
         "- Vary meals across days so the user doesn't get bored, while keeping prep realistic and grocery shopping smart.\n"
         "- Respect all allergies, dietary restrictions, budget, and cooking time constraints mentioned.\n"
         f"- {lang_directive}"
     )
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
-    per_day_budget = 2800 if effective_lang == "ka" else 1800
-    base_max_tokens = min(24000, max(6000, n_days * per_day_budget))
+    per_day_budget = 2600 if effective_lang == "ka" else 1700
 
-    parsed: _DietPlanDraft | None = None
+    # For 4-7 day plans, fan out into 2-3 parallel chunks so even a 7-day Georgian plan finishes in ~20-25s!
+    if n_days <= 3:
+        chunk_ranges: list[tuple[int, int]] = [(1, n_days)]
+    elif n_days <= 5:
+        chunk_ranges = [(1, 2), (3, n_days)]
+    else:
+        chunk_ranges = [(1, 2), (3, 4), (5, n_days)]
+
     total_prompt_tok = 0
     total_comp_tok = 0
-    last_err: Exception | None = None
 
-    for attempt in range(2):
-        extra_concise = (
-            "\nKeep each recipe step short (1 crisp sentence) and ingredients concise so the complete JSON fits cleanly."
-            if attempt == 1
-            else ""
+    async def _gen_head_chunk(d_start: int, d_end: int) -> tuple[_DietPlanDraft, int, int]:
+        count = d_end - d_start + 1
+        budget = min(16000, max(5000, count * per_day_budget + 1800))
+        chunk_note = (
+            f"\nGenerate EXACTLY {count} day(s): `day_number` {d_start} through {d_end} "
+            f"(part of a {n_days}-day plan), plus the plan header and grocery_list."
         )
-        try:
-            resp = await client.beta.chat.completions.parse(
-                messages=[
-                    {"role": "system", "content": system_prompt + extra_concise},
-                    {"role": "user", "content": f"USER DIET REQUEST:\n{prompt.strip()}"},
-                ],
-                response_format=_DietPlanDraft,
-                **openai_parse_kwargs(
-                    max_tokens=min(28000, base_max_tokens + attempt * 6000),
-                    temperature=0.35,
-                    reasoning_effort="none",
-                ),
-            )
-            usage = resp.usage
-            if usage:
-                total_prompt_tok += int(usage.prompt_tokens or 0)
-                total_comp_tok += int(usage.completion_tokens or 0)
-            parsed = resp.choices[0].message.parsed
-            if parsed and parsed.days:
-                break
-        except Exception as exc:
-            last_err = exc
-            logger.warning("Diet plan parse attempt %d failed (%s): %s", attempt + 1, type(exc).__name__, exc)
+        last_e: Exception | None = None
+        pt = ct = 0
+        for attempt in range(2):
+            concise = "\nKeep recipe steps and ingredient names very crisp and compact." if attempt == 1 else ""
+            try:
+                resp = await client.beta.chat.completions.parse(
+                    messages=[
+                        {"role": "system", "content": system_prompt + chunk_note + concise},
+                        {"role": "user", "content": f"USER DIET REQUEST:\n{prompt.strip()}"},
+                    ],
+                    response_format=_DietPlanDraft,
+                    **openai_parse_kwargs(
+                        max_tokens=min(22000, budget + attempt * 4000),
+                        temperature=0.35,
+                        reasoning_effort="none",
+                    ),
+                )
+                if resp.usage:
+                    pt += int(resp.usage.prompt_tokens or 0)
+                    ct += int(resp.usage.completion_tokens or 0)
+                out = resp.choices[0].message.parsed
+                if out and out.days:
+                    return out, pt, ct
+            except Exception as exc:
+                last_e = exc
+                logger.warning("Diet head chunk attempt %d failed (%s): %s", attempt + 1, type(exc).__name__, exc)
+        raise RuntimeError(f"Diet generation failed: {last_e or 'empty output'}")
+
+    async def _gen_tail_chunk(d_start: int, d_end: int) -> tuple[_DietDaysChunkDraft, int, int]:
+        count = d_end - d_start + 1
+        budget = min(14000, max(4500, count * per_day_budget + 1000))
+        chunk_note = (
+            f"\nGenerate ONLY days {d_start} through {d_end} (`day_number` {d_start}..{d_end}) of this {n_days}-day diet plan. "
+            "Use distinct, varied dishes (avoid repeating classic day-1 oats/chicken bowls) and list key grocery_items for these days."
+        )
+        last_e: Exception | None = None
+        pt = ct = 0
+        for attempt in range(2):
+            concise = "\nKeep recipe steps and ingredient names very crisp and compact." if attempt == 1 else ""
+            try:
+                resp = await client.beta.chat.completions.parse(
+                    messages=[
+                        {"role": "system", "content": system_prompt + chunk_note + concise},
+                        {"role": "user", "content": f"USER DIET REQUEST:\n{prompt.strip()}"},
+                    ],
+                    response_format=_DietDaysChunkDraft,
+                    **openai_parse_kwargs(
+                        max_tokens=min(20000, budget + attempt * 4000),
+                        temperature=0.4,
+                        reasoning_effort="none",
+                    ),
+                )
+                if resp.usage:
+                    pt += int(resp.usage.prompt_tokens or 0)
+                    ct += int(resp.usage.completion_tokens or 0)
+                out = resp.choices[0].message.parsed
+                if out and out.days:
+                    return out, pt, ct
+            except Exception as exc:
+                last_e = exc
+                logger.warning("Diet chunk %d-%d attempt %d failed (%s): %s", d_start, d_end, attempt + 1, type(exc).__name__, exc)
+        raise RuntimeError(f"Diet days {d_start}-{d_end} failed: {last_e or 'empty output'}")
+
+    tasks: list[Any] = [_gen_head_chunk(chunk_ranges[0][0], chunk_ranges[0][1])]
+    for ds, de in chunk_ranges[1:]:
+        tasks.append(_gen_tail_chunk(ds, de))
+
+    results = await asyncio.gather(*tasks)
+    parsed, p0, c0 = results[0]
+    total_prompt_tok += p0
+    total_comp_tok += c0
+
+    merged_days: list[_DietDayDraft] = list(parsed.days)
+    merged_groceries: list[_DietGroceryDraft] = list(parsed.grocery_list)
+    seen_groceries = {g.name.strip().lower() for g in merged_groceries if g.name}
+
+    for tail_draft, pt_i, ct_i in results[1:]:
+        total_prompt_tok += pt_i
+        total_comp_tok += ct_i
+        merged_days.extend(tail_draft.days)
+        for g in tail_draft.grocery_items:
+            key_g = g.name.strip().lower()
+            if key_g and key_g not in seen_groceries:
+                seen_groceries.add(key_g)
+                merged_groceries.append(g)
+
+    parsed.days = merged_days[:n_days]
+    parsed.grocery_list = merged_groceries[:28]
 
     if total_prompt_tok or total_comp_tok:
         next_wallet = await db.record_token_usage(
@@ -369,7 +446,7 @@ async def generate_diet_plan(
         await event_bus.publish(user_id, "tokens.updated", next_wallet.model_dump(mode="json"))
 
     if not parsed or not parsed.days:
-        raise RuntimeError(f"Could not generate diet plan structure: {last_err or 'empty output'}")
+        raise RuntimeError("Could not generate diet plan structure.")
 
     # Fast parallel direct YouTube recipe lookup (hard 6.5s wall-clock cap)
     unique_queries: dict[str, tuple[str, str]] = {}
