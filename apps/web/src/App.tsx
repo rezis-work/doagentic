@@ -41,6 +41,7 @@ import {
   type WorkoutPlan,
 } from './api/client'
 import { AgentGate } from './components/AgentGate'
+import { AdminDashboard } from './components/AdminDashboard'
 import { AgentIdentityMenu } from './components/AgentIdentityMenu'
 import { BodyStudio } from './components/BodyStudio'
 import { BriefingCard } from './components/BriefingCard'
@@ -61,8 +62,11 @@ import { MorphingCard } from './components/cards/MorphingCard'
 import { LanguageToggle, useI18n } from './i18n/LanguageContext'
 
 export function App() {
-  // Zero-login public routes: /s/:slug (Shareable Note/Dossier) & /lock/:slug (Viral AI Lock Game)
+  // Executive Admin Portal (/admin) & zero-login public routes (/s/:slug, /lock/:slug)
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/'
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return <AdminDashboard />
+  }
   const shareMatch = pathname.match(/^\/s\/([a-zA-Z0-9_-]+)\/?$/)
   if (shareMatch) {
     return <PublicShareView slug={shareMatch[1]} />

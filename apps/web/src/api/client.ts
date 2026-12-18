@@ -76,7 +76,7 @@ export type CoachAdjustWorkoutResponse = components['schemas']['CoachAdjustWorko
 export type SnapEquipmentResponse = components['schemas']['SnapEquipmentResponse']
 export type AutonomyLevel = Goal['autonomy']
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 const TOKEN_STORAGE_KEY = 'do_agentic_session_token'
 
 export function getSessionToken(): string {

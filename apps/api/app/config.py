@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_bot_username: str = ""
 
+    # Executive Admin Portal credentials (configure via Fly secrets — never hardcode secrets in repo)
+    admin_username: str = ""
+    admin_password_hash: str = ""
+    admin_password: str = ""
+
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     @property

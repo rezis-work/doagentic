@@ -16,6 +16,19 @@ from langgraph.types import Command
 from openai import AsyncOpenAI
 from sse_starlette.sse import EventSourceResponse
 
+from app.admin.service import (
+    delete_admin_user,
+    get_admin_live_activity,
+    get_admin_overview,
+    get_admin_user_detail,
+    list_admin_payments,
+    list_admin_users,
+    mint_admin_token,
+    revoke_admin_token,
+    update_admin_user,
+    verify_admin_credentials,
+    verify_admin_token,
+)
 from app.agent.graph import build_agent_graph, resolve_lang, synthesize_mission_dossier
 from app.auth.living_prompt import (
     classify_secret_prompt,
@@ -90,6 +103,9 @@ from app.workout.planner import (
 )
 from app.schemas.models import (
     ActionButton,
+    AdminLoginRequest,
+    AdminLoginResponse,
+    AdminUpdateUserRequest,
     AgenticCheckoutRequest,
     AgenticCheckoutResponse,
     ArtifactSection,
@@ -4326,3 +4342,122 @@ async def delete_workout_plan_endpoint(
 @app.get("/api/events")
 async def stream_events(user: UserProfile = Depends(get_current_user)) -> EventSourceResponse:
     return EventSourceResponse(event_bus.subscribe(user.id))
+
+
+# ---------- 7. Executive Admin Dashboard (/api/admin/*) ----------
+
+
+async def require_admin(request: Request) -> dict[str, Any]:
+    raw = _extract_raw_token(request)
+    if not raw:
+        raise HTTPException(status_code=401, detail="Admin authentication required.")
+    payload = await verify_admin_token(raw)
+    if not payload:
+        raise HTTPException(status_code=401, detail="Admin session invalid or expired.")
+    return payload
+
+
+@app.post("/api/admin/login", response_model=AdminLoginResponse)
+async def admin_login(payload: AdminLoginRequest, request: Request) -> AdminLoginResponse:
+    ip = _client_ip(request)
+    rl_key = f"admin:login:fail:{sha3_key(ip)}"
+    fails_obj = await guard_cache.get_json(rl_key)
+    fails = int(fails_obj.get("count", 0)) if isinstance(fails_obj, dict) else 0
+    if fails >= 5:
+        raise HTTPException(status_code=429, detail="Too many failed admin login attempts. Try again in 15 minutes.")
+
+    if not verify_admin_credentials(payload.username, payload.password):
+        await guard_cache.set_json(rl_key, {"count": fails + 1}, ttl_seconds=900)
+        raise HTTPException(status_code=401, detail="Invalid admin username or password.")
+
+    await guard_cache.delete_key(rl_key)
+    token, expires_at = mint_admin_token(payload.username.strip(), ttl_hours=24)
+    return AdminLoginResponse(token=token, username=payload.username.strip(), expires_at=expires_at)
+
+
+@app.post("/api/admin/logout")
+async def admin_logout(request: Request, _admin: dict[str, Any] = Depends(require_admin)) -> dict[str, bool]:
+    raw = _extract_raw_token(request)
+    if raw:
+        await revoke_admin_token(raw)
+    return {"ok": True}
+
+
+@app.get("/api/admin/overview")
+async def admin_overview(_admin: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    return await get_admin_overview(storage_mode=storage.mode, redis_enabled=event_bus.redis_connected)
+
+
+@app.get("/api/admin/users")
+async def admin_users(
+    search: str = "",
+    plan: str = "all",
+    limit: int = 100,
+    offset: int = 0,
+    _admin: dict[str, Any] = Depends(require_admin),
+) -> dict[str, Any]:
+    return await list_admin_users(search=search, plan_filter=plan, limit=limit, offset=offset)
+
+
+@app.get("/api/admin/users/{user_id}")
+async def admin_user_detail(
+    user_id: str,
+    _admin: dict[str, Any] = Depends(require_admin),
+) -> dict[str, Any]:
+    detail = await get_admin_user_detail(user_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="User not found")
+    return detail
+
+
+@app.patch("/api/admin/users/{user_id}")
+async def admin_update_user(
+    user_id: str,
+    payload: AdminUpdateUserRequest,
+    _admin: dict[str, Any] = Depends(require_admin),
+) -> dict[str, Any]:
+    detail = await update_admin_user(
+        user_id,
+        plan_tier=payload.plan_tier,
+        add_tokens=payload.add_tokens,
+        set_tokens_limit=payload.set_tokens_limit,
+        subscription_days=payload.subscription_days,
+        auto_renew_enabled=payload.auto_renew_enabled,
+    )
+    if not detail:
+        raise HTTPException(status_code=404, detail="User not found")
+    # Push live wallet update to the user's open app if connected
+    try:
+        wallet = await db.get_token_wallet(user_id)
+        await event_bus.publish(user_id, "tokens.updated", wallet.model_dump(mode="json"))
+    except Exception:
+        pass
+    return detail
+
+
+@app.delete("/api/admin/users/{user_id}")
+async def admin_delete_user(
+    user_id: str,
+    _admin: dict[str, Any] = Depends(require_admin),
+) -> dict[str, Any]:
+    ok = await delete_admin_user(user_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"deleted": True, "id": user_id}
+
+
+@app.get("/api/admin/payments")
+async def admin_payments(
+    status: str = "all",
+    limit: int = 100,
+    _admin: dict[str, Any] = Depends(require_admin),
+) -> dict[str, Any]:
+    return await list_admin_payments(status_filter=status, limit=limit)
+
+
+@app.get("/api/admin/activity")
+async def admin_activity(
+    limit: int = 50,
+    _admin: dict[str, Any] = Depends(require_admin),
+) -> dict[str, Any]:
+    return await get_admin_live_activity(limit=limit)

@@ -1122,5 +1122,24 @@ class SnapEquipmentResponse(BaseModel):
     calendar_events_created: int = 0
 
 
+class AdminLoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AdminLoginResponse(BaseModel):
+    token: str
+    username: str
+    expires_at: datetime
+
+
+class AdminUpdateUserRequest(BaseModel):
+    plan_tier: Literal["free", "spark", "pro_monthly", "studio_monthly"] | None = None
+    add_tokens: int | None = Field(default=None, ge=-10_000_000, le=50_000_000)
+    set_tokens_limit: int | None = Field(default=None, ge=0, le=100_000_000)
+    subscription_days: int | None = Field(default=None, ge=1, le=3650)
+    auto_renew_enabled: bool | None = None
+
+
 StageSnapshotResponse.model_rebuild()
 PublicShareResponse.model_rebuild()
