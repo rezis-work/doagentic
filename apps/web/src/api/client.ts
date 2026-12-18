@@ -60,6 +60,11 @@ export type PublicShareResponse = components['schemas']['PublicShareResponse']
 export type CreatePublicLockResponse = components['schemas']['CreatePublicLockResponse']
 export type PublicLockInfoResponse = components['schemas']['PublicLockInfoResponse']
 export type PublicLockAttemptResponse = components['schemas']['PublicLockAttemptResponse']
+export type DietPlan = components['schemas']['DietPlan']
+export type DietDay = components['schemas']['DietDay']
+export type DietMeal = components['schemas']['DietMeal']
+export type DietGroceryItem = components['schemas']['DietGroceryItem']
+export type DietPlanActionResponse = components['schemas']['DietPlanActionResponse']
 export type AutonomyLevel = Goal['autonomy']
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
@@ -560,8 +565,8 @@ export const api = {
       method: 'POST',
     }),
 
-  // Growth & Viral: 1-Tap Shareable Dossiers & Notes
-  createShare: (kind: 'note' | 'dossier', source_id: string) =>
+  // Growth & Viral: 1-Tap Shareable Dossiers, Notes & Diet Plans
+  createShare: (kind: 'note' | 'dossier' | 'diet', source_id: string) =>
     request<CreateShareResponse>('/api/share', {
       method: 'POST',
       body: JSON.stringify({ kind, source_id }),
@@ -569,6 +574,54 @@ export const api = {
 
   getPublicShare: (slug: string) =>
     request<PublicShareResponse>(`/api/public/share/${encodeURIComponent(slug)}`),
+
+  // Agentic Diet Plans (Recipes + Macros + YouTube + Calendar Sync)
+  listDietPlans: () => request<{ plans: DietPlan[] }>('/api/diet-plans'),
+
+  createDietPlan: (payload: {
+    prompt: string
+    days_count?: number
+    daily_calories?: number
+    start_date?: string
+    attach_to_calendar?: boolean
+  }) =>
+    request<DietPlanActionResponse>('/api/diet-plans', {
+      method: 'POST',
+      body: JSON.stringify({
+        prompt: payload.prompt,
+        days_count: payload.days_count,
+        daily_calories: payload.daily_calories,
+        start_date: payload.start_date || undefined,
+        attach_to_calendar: payload.attach_to_calendar ?? true,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
+        lang: getStoredLang(),
+      }),
+    }),
+
+  attachDietCalendar: (planId: string, start_date?: string) =>
+    request<DietPlanActionResponse>(`/api/diet-plans/${planId}/attach-calendar`, {
+      method: 'POST',
+      body: JSON.stringify({
+        start_date: start_date || undefined,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
+      }),
+    }),
+
+  detachDietCalendar: (planId: string) =>
+    request<DietPlanActionResponse>(`/api/diet-plans/${planId}/detach-calendar`, {
+      method: 'POST',
+    }),
+
+  toggleDietGrocery: (planId: string, itemId: string) =>
+    request<DietPlan>(`/api/diet-plans/${planId}/grocery/${itemId}/toggle`, {
+      method: 'PATCH',
+    }),
+
+  deleteDietPlan: (planId: string, removeCalendarEvents = true) =>
+    request<{ status: string; id: string }>(
+      `/api/diet-plans/${planId}?remove_calendar_events=${removeCalendarEvents ? 'true' : 'false'}`,
+      { method: 'DELETE' },
+    ),
 
   // Growth & Viral: "Try to Crack My AI Lock" Game
   createPublicLock: (payload: {

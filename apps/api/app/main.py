@@ -54,6 +54,11 @@ from app.calendar.ics_feed import build_ics_feed
 from app.calendar.scheduler import calendar_reminder_loop
 from app.config import get_settings
 from app.db.postgres import db
+from app.diet.planner import (
+    attach_diet_plan_to_calendar,
+    detach_diet_plan_from_calendar,
+    generate_diet_plan,
+)
 from app.events.bus import event_bus
 from app.integrations.telegram import handle_telegram_update, telegram_webhook_secret
 from app.notes.beautifier import beautify_quick_note
@@ -77,6 +82,7 @@ from app.schemas.models import (
     AgenticCheckoutRequest,
     AgenticCheckoutResponse,
     ArtifactSection,
+    AttachDietCalendarRequest,
     AttachmentMeta,
     AwakenAgentRequest,
     AwakenAgentResponse,
@@ -92,6 +98,7 @@ from app.schemas.models import (
     CalendarFeedUrlResponse,
     CalendarPrefs,
     CalendarSnapshotResponse,
+    CreateDietPlanRequest,
     CreateGoalRequest,
     CreateNoteRequest,
     CreatePublicLockRequest,
@@ -99,6 +106,9 @@ from app.schemas.models import (
     CreateShareRequest,
     CreateShareResponse,
     CreateWatcherRequest,
+    DietPlan,
+    DietPlanActionResponse,
+    DietPlansListResponse,
     FinalArtifact,
     FollowUpSuggestion,
     GoalResponse,
@@ -1796,6 +1806,7 @@ async def get_stage(user: UserProfile = Depends(get_current_user)) -> StageSnaps
     calendar_events = await db.list_calendar_events(user.id)
     calendar_prefs = await db.get_or_create_calendar_prefs(user.id)
     notes = await db.list_notes(user.id)
+    diet_plans = await db.list_diet_plans(user.id)
     briefing = await db.get_latest_morning_briefing(user.id)
     briefing_prefs = await db.get_or_create_briefing_prefs(user.id)
     watchers = await db.list_watchers(user.id)
@@ -1807,6 +1818,7 @@ async def get_stage(user: UserProfile = Depends(get_current_user)) -> StageSnaps
         calendar_events=calendar_events,
         calendar_prefs=calendar_prefs,
         notes=notes,
+        diet_plans=diet_plans,
         briefing=briefing,
         briefing_prefs=briefing_prefs,
         watchers=watchers,
@@ -3242,6 +3254,19 @@ async def create_public_share(
             creator_name=user.display_name,
             payload=note.model_dump(mode="json"),
         )
+    elif payload.kind == "diet":
+        diet = await db.get_diet_plan(payload.source_id, user.id)
+        if not diet:
+            raise HTTPException(status_code=404, detail="Diet plan not found")
+        row = await db.upsert_shared_item(
+            user_id=user.id,
+            kind="diet",
+            source_id=diet.id,
+            title=diet.title,
+            subtitle=diet.summary,
+            creator_name=user.display_name,
+            payload=diet.model_dump(mode="json"),
+        )
     else:
         goal = await db.get_goal(payload.source_id, user.id)
         if not goal or not goal.artifact:
@@ -3271,11 +3296,12 @@ async def get_public_share(slug: str) -> PublicShareResponse:
     row = await db.get_shared_item_public(slug)
     if not row:
         raise HTTPException(status_code=404, detail="Shared link not found")
-    kind = "note" if row["kind"] == "note" else "dossier"
+    raw_kind = str(row["kind"])
+    kind = raw_kind if raw_kind in ("note", "dossier", "diet") else "dossier"
     payload = row["payload_json"]
     return PublicShareResponse(
         slug=str(row["slug"]),
-        kind=kind,
+        kind=kind,  # type: ignore[arg-type]
         title=str(row["title"]),
         subtitle=str(row.get("subtitle") or ""),
         creator_name=str(row.get("creator_name") or "Atlas"),
@@ -3283,6 +3309,7 @@ async def get_public_share(slug: str) -> PublicShareResponse:
         created_at=row["created_at"],
         note=QuickNote.model_validate(payload) if kind == "note" else None,
         dossier=FinalArtifact.model_validate(payload) if kind == "dossier" else None,
+        diet_plan=DietPlan.model_validate(payload) if kind == "diet" else None,
     )
 
 
@@ -3472,6 +3499,132 @@ async def attempt_public_lock(
         next_challenge_id=next_cid,
         next_challenge_message=next_msg,
     )
+
+
+# ---------- 5. Agentic Diet Plans (Recipes + Macros + YouTube + Calendar Attachment) ----------
+
+
+@app.get("/api/diet-plans", response_model=DietPlansListResponse)
+async def list_diet_plans(user: UserProfile = Depends(get_current_user)) -> DietPlansListResponse:
+    return DietPlansListResponse(plans=await db.list_diet_plans(user.id))
+
+
+@app.post("/api/diet-plans", response_model=DietPlanActionResponse)
+async def create_diet_plan_endpoint(
+    payload: CreateDietPlanRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> DietPlanActionResponse:
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(status_code=402, detail="Out of token fuel — refill to generate a diet plan.")
+
+    lang = _req_lang(request, payload.lang, payload.prompt)
+    plan, created_events = await generate_diet_plan(
+        user.id,
+        prompt=payload.prompt,
+        days_count=payload.days_count,
+        daily_calories=payload.daily_calories,
+        start_date_str=payload.start_date,
+        attach_to_calendar=payload.attach_to_calendar,
+        timezone_name=payload.timezone,
+        lang=lang,
+    )
+    reply = (
+        f"შეიქმნა „{plan.title}“ ({plan.days_count} დღე) და კალენდარში დაემატა {created_events} კვების შეხსენება რეცეპტებით და YouTube ბმულებით!"
+        if plan.lang == "ka" and created_events > 0
+        else f"შეიქმნა „{plan.title}“ ({plan.days_count} დღე) რეცეპტებით და YouTube ბმულებით!"
+        if plan.lang == "ka"
+        else f"Built “{plan.title}” ({plan.days_count} days) and attached {created_events} meal events with full recipes & YouTube videos to your calendar!"
+        if created_events > 0
+        else f"Built “{plan.title}” ({plan.days_count} days) with full recipes & YouTube links!"
+    )
+    return DietPlanActionResponse(
+        plan=plan,
+        calendar_events_created=created_events,
+        agent_reply=reply,
+    )
+
+
+@app.post("/api/diet-plans/{plan_id}/attach-calendar", response_model=DietPlanActionResponse)
+async def attach_diet_calendar_endpoint(
+    plan_id: str,
+    payload: AttachDietCalendarRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> DietPlanActionResponse:
+    plan = await db.get_diet_plan(plan_id, user.id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Diet plan not found")
+    updated, count = await attach_diet_plan_to_calendar(
+        user.id,
+        plan,
+        start_date_str=payload.start_date,
+        timezone_name=payload.timezone,
+    )
+    reply = (
+        f"კალენდარში დაემატა {count} კვების დრო სრული რეცეპტებით!"
+        if updated.lang == "ka"
+        else f"Attached {count} meal times with full recipes & YouTube links to your calendar!"
+    )
+    return DietPlanActionResponse(plan=updated, calendar_events_created=count, agent_reply=reply)
+
+
+@app.post("/api/diet-plans/{plan_id}/detach-calendar", response_model=DietPlanActionResponse)
+async def detach_diet_calendar_endpoint(
+    plan_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> DietPlanActionResponse:
+    plan = await db.get_diet_plan(plan_id, user.id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Diet plan not found")
+    updated = await detach_diet_plan_from_calendar(user.id, plan)
+    reply = (
+        "დიეტის შეხსენებები კალენდრიდან წაიშალა."
+        if updated.lang == "ka"
+        else "Removed this diet plan's meal events from your calendar."
+    )
+    return DietPlanActionResponse(plan=updated, calendar_events_created=0, agent_reply=reply)
+
+
+@app.patch("/api/diet-plans/{plan_id}/grocery/{item_id}/toggle", response_model=DietPlan)
+async def toggle_diet_grocery_endpoint(
+    plan_id: str,
+    item_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> DietPlan:
+    plan = await db.get_diet_plan(plan_id, user.id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Diet plan not found")
+    next_groceries = [
+        item.model_copy(update={"checked": not item.checked}) if item.id == item_id else item
+        for item in plan.grocery_list
+    ]
+    updated = await db.update_diet_plan(plan.id, user.id, grocery_list=next_groceries)
+    assert updated is not None
+    all_plans = await db.list_diet_plans(user.id)
+    await event_bus.publish(
+        user.id, "diet.updated", {"plans": [p.model_dump(mode="json") for p in all_plans]}
+    )
+    return updated
+
+
+@app.delete("/api/diet-plans/{plan_id}")
+async def delete_diet_plan_endpoint(
+    plan_id: str,
+    remove_calendar_events: bool = True,
+    user: UserProfile = Depends(get_current_user),
+) -> dict[str, str]:
+    plan = await db.get_diet_plan(plan_id, user.id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Diet plan not found")
+    if remove_calendar_events and plan.calendar_attached:
+        await detach_diet_plan_from_calendar(user.id, plan)
+    await db.delete_diet_plan(plan_id, user.id)
+    all_plans = await db.list_diet_plans(user.id)
+    await event_bus.publish(
+        user.id, "diet.updated", {"plans": [p.model_dump(mode="json") for p in all_plans]}
+    )
+    return {"status": "deleted", "id": plan_id}
 
 
 @app.get("/api/events")

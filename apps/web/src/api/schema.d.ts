@@ -1184,6 +1184,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/diet-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Diet Plans */
+        get: operations["list_diet_plans_api_diet_plans_get"];
+        put?: never;
+        /** Create Diet Plan Endpoint */
+        post: operations["create_diet_plan_endpoint_api_diet_plans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/diet-plans/{plan_id}/attach-calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach Diet Calendar Endpoint */
+        post: operations["attach_diet_calendar_endpoint_api_diet_plans__plan_id__attach_calendar_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/diet-plans/{plan_id}/detach-calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Detach Diet Calendar Endpoint */
+        post: operations["detach_diet_calendar_endpoint_api_diet_plans__plan_id__detach_calendar_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/diet-plans/{plan_id}/grocery/{item_id}/toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Toggle Diet Grocery Endpoint */
+        patch: operations["toggle_diet_grocery_endpoint_api_diet_plans__plan_id__grocery__item_id__toggle_patch"];
+        trace?: never;
+    };
+    "/api/diet-plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Diet Plan Endpoint */
+        delete: operations["delete_diet_plan_endpoint_api_diet_plans__plan_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -1264,7 +1350,7 @@ export interface components {
              * @default info
              * @enum {string}
              */
-            step_type: "info" | "search" | "memory" | "card" | "done" | "error" | "calendar" | "note";
+            step_type: "info" | "search" | "memory" | "card" | "done" | "error" | "calendar" | "note" | "diet";
             /**
              * Created At
              * Format: date-time
@@ -1314,6 +1400,13 @@ export interface components {
              * @description 2-6 crisp bullet items
              */
             items?: string[];
+        };
+        /** AttachDietCalendarRequest */
+        AttachDietCalendarRequest: {
+            /** Start Date */
+            start_date?: string | null;
+            /** Timezone */
+            timezone?: string | null;
         };
         /** AttachmentMeta */
         AttachmentMeta: {
@@ -1851,6 +1944,30 @@ export interface components {
              */
             steering_chips?: string[];
         };
+        /** CreateDietPlanRequest */
+        CreateDietPlanRequest: {
+            /** Prompt */
+            prompt: string;
+            /** Days Count */
+            days_count?: number | null;
+            /** Daily Calories */
+            daily_calories?: number | null;
+            /** Start Date */
+            start_date?: string | null;
+            /**
+             * Attach To Calendar
+             * @default true
+             */
+            attach_to_calendar: boolean;
+            /** Timezone */
+            timezone?: string | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
         /** CreateGoalRequest */
         CreateGoalRequest: {
             /** Raw Intent */
@@ -1933,7 +2050,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "note" | "dossier";
+            kind: "note" | "dossier" | "diet";
             /** Source Id */
             source_id: string;
         };
@@ -1947,7 +2064,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "note" | "dossier";
+            kind: "note" | "dossier" | "diet";
             /** Title */
             title: string;
         };
@@ -1973,6 +2090,215 @@ export interface components {
              * @enum {string}
              */
             lang: "en" | "ka";
+        };
+        /** DietDay */
+        DietDay: {
+            /** Day Number */
+            day_number: number;
+            /** Date Iso */
+            date_iso: string;
+            /**
+             * Theme
+             * @default
+             */
+            theme: string;
+            /**
+             * Total Calories
+             * @default 0
+             */
+            total_calories: number;
+            /** Meals */
+            meals?: components["schemas"]["DietMeal"][];
+        };
+        /** DietGroceryItem */
+        DietGroceryItem: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Amount
+             * @default
+             */
+            amount: string;
+            /**
+             * Category
+             * @default Produce
+             */
+            category: string;
+            /**
+             * Checked
+             * @default false
+             */
+            checked: boolean;
+        };
+        /** DietMeal */
+        DietMeal: {
+            /** Id */
+            id: string;
+            /**
+             * Slot
+             * @default lunch
+             * @enum {string}
+             */
+            slot: "breakfast" | "morning_snack" | "lunch" | "afternoon_snack" | "dinner" | "evening_snack";
+            /**
+             * Time Local
+             * @default 13:00
+             */
+            time_local: string;
+            /** Name */
+            name: string;
+            /**
+             * Calories
+             * @default 0
+             */
+            calories: number;
+            /**
+             * Protein G
+             * @default 0
+             */
+            protein_g: number;
+            /**
+             * Carbs G
+             * @default 0
+             */
+            carbs_g: number;
+            /**
+             * Fat G
+             * @default 0
+             */
+            fat_g: number;
+            /**
+             * Prep Mins
+             * @default 15
+             */
+            prep_mins: number;
+            /** Ingredients */
+            ingredients?: string[];
+            /** Recipe Steps */
+            recipe_steps?: string[];
+            /**
+             * Chef Tip
+             * @default
+             */
+            chef_tip: string;
+            /**
+             * Youtube Url
+             * @default
+             */
+            youtube_url: string;
+            /**
+             * Youtube Title
+             * @default
+             */
+            youtube_title: string;
+            /** Calendar Event Id */
+            calendar_event_id?: string | null;
+        };
+        /** DietPlan */
+        DietPlan: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Raw Prompt
+             * @default
+             */
+            raw_prompt: string;
+            /**
+             * Goal Type
+             * @default balanced
+             * @enum {string}
+             */
+            goal_type: "weight_loss" | "muscle_gain" | "balanced" | "keto" | "vegan" | "mediterranean" | "high_protein" | "custom";
+            /**
+             * Days Count
+             * @default 3
+             */
+            days_count: number;
+            /** Start Date */
+            start_date: string;
+            /**
+             * Daily Calories Target
+             * @default 2000
+             */
+            daily_calories_target: number;
+            /**
+             * Daily Protein G
+             * @default 120
+             */
+            daily_protein_g: number;
+            /**
+             * Daily Carbs G
+             * @default 200
+             */
+            daily_carbs_g: number;
+            /**
+             * Daily Fat G
+             * @default 65
+             */
+            daily_fat_g: number;
+            /**
+             * Hydration Tip
+             * @default
+             */
+            hydration_tip: string;
+            /** Days */
+            days?: components["schemas"]["DietDay"][];
+            /** Grocery List */
+            grocery_list?: components["schemas"]["DietGroceryItem"][];
+            /**
+             * Calendar Attached
+             * @default false
+             */
+            calendar_attached: boolean;
+            /**
+             * Calendar Events Count
+             * @default 0
+             */
+            calendar_events_count: number;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** DietPlanActionResponse */
+        DietPlanActionResponse: {
+            plan: components["schemas"]["DietPlan"];
+            /**
+             * Calendar Events Created
+             * @default 0
+             */
+            calendar_events_created: number;
+            /**
+             * Agent Reply
+             * @default
+             */
+            agent_reply: string;
+        };
+        /** DietPlansListResponse */
+        DietPlansListResponse: {
+            /** Plans */
+            plans?: components["schemas"]["DietPlan"][];
         };
         /** DraftCardPayload */
         DraftCardPayload: {
@@ -2570,7 +2896,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "note" | "dossier";
+            kind: "note" | "dossier" | "diet";
             /** Title */
             title: string;
             /**
@@ -2595,6 +2921,7 @@ export interface components {
             created_at: string;
             note?: components["schemas"]["QuickNote"] | null;
             dossier?: components["schemas"]["FinalArtifact"] | null;
+            diet_plan?: components["schemas"]["DietPlan"] | null;
         };
         /** PushStatusResponse */
         PushStatusResponse: {
@@ -2745,6 +3072,8 @@ export interface components {
             calendar_prefs?: components["schemas"]["CalendarPrefs"] | null;
             /** Notes */
             notes?: components["schemas"]["QuickNote"][];
+            /** Diet Plans */
+            diet_plans?: components["schemas"]["DietPlan"][];
             briefing?: components["schemas"]["MorningBriefing"] | null;
             briefing_prefs?: components["schemas"]["BriefingPrefs"] | null;
             /** Watchers */
@@ -5258,6 +5587,192 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicLockAttemptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_diet_plans_api_diet_plans_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DietPlansListResponse"];
+                };
+            };
+        };
+    };
+    create_diet_plan_endpoint_api_diet_plans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDietPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DietPlanActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_diet_calendar_endpoint_api_diet_plans__plan_id__attach_calendar_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachDietCalendarRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DietPlanActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    detach_diet_calendar_endpoint_api_diet_plans__plan_id__detach_calendar_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DietPlanActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toggle_diet_grocery_endpoint_api_diet_plans__plan_id__grocery__item_id__toggle_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DietPlan"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_diet_plan_endpoint_api_diet_plans__plan_id__delete: {
+        parameters: {
+            query?: {
+                remove_calendar_events?: boolean;
+            };
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

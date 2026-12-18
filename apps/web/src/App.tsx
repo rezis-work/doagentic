@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Sparkles,
   StickyNote,
+  UtensilsCrossed,
   X,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
@@ -27,6 +28,7 @@ import {
   type BriefingPrefs,
   type CalendarEvent,
   type CalendarPrefs,
+  type DietPlan,
   type Goal,
   type MemoryItem,
   type MorningBriefing,
@@ -41,6 +43,7 @@ import { AgentGate } from './components/AgentGate'
 import { AgentIdentityMenu } from './components/AgentIdentityMenu'
 import { BriefingCard } from './components/BriefingCard'
 import { CalendarWorkspace } from './components/CalendarWorkspace'
+import { DietWorkspace } from './components/DietWorkspace'
 import { InstallPwaBanner } from './components/InstallPwaBanner'
 import { IntentBar } from './components/IntentBar'
 import { MemoryDrawer } from './components/MemoryDrawer'
@@ -85,6 +88,7 @@ function AuthenticatedApp() {
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([])
   const [calendarPrefs, setCalendarPrefs] = useState<CalendarPrefs | null>(null)
   const [notes, setNotes] = useState<QuickNote[]>([])
+  const [dietPlans, setDietPlans] = useState<DietPlan[]>([])
   const [briefing, setBriefing] = useState<MorningBriefing | null>(null)
   const [briefingPrefs, setBriefingPrefs] = useState<BriefingPrefs | null>(null)
   const [watchers, setWatchers] = useState<WatcherItem[]>([])
@@ -96,6 +100,7 @@ function AuthenticatedApp() {
   const [memoryOpen, setMemoryOpen] = useState(false)
   const [fuelOpen, setFuelOpen] = useState(false)
   const [radarOpen, setRadarOpen] = useState(false)
+  const [dietOpen, setDietOpen] = useState(false)
   const [radarTab, setRadarTab] = useState<'watchers' | 'briefing' | 'bridges'>('watchers')
   const [notesOpen, setNotesOpen] = useState(() => {
     try {
@@ -149,6 +154,7 @@ function AuthenticatedApp() {
     setCalendarEvents([])
     setCalendarPrefs(null)
     setNotes([])
+    setDietPlans([])
     setBriefing(null)
     setBriefingPrefs(null)
     setWatchers([])
@@ -158,6 +164,7 @@ function AuthenticatedApp() {
     setCalendarOpen(false)
     setNotesOpen(false)
     setRadarOpen(false)
+    setDietOpen(false)
     setRecentHandledBanner(null)
     setBusyGoalIds({})
     prevStatusRef.current = {}
@@ -218,6 +225,7 @@ function AuthenticatedApp() {
       setCalendarEvents(snap.calendar_events || [])
       setCalendarPrefs(snap.calendar_prefs || null)
       setNotes(snap.notes || [])
+      setDietPlans(snap.diet_plans || [])
       setBriefing(snap.briefing || null)
       setBriefingPrefs(snap.briefing_prefs || null)
       setWatchers(snap.watchers || [])
@@ -318,6 +326,15 @@ function AuthenticatedApp() {
       try {
         const data = JSON.parse((e as MessageEvent).data) as { notes?: QuickNote[] }
         if (data.notes) setNotes(data.notes)
+      } catch {
+        // ignore
+      }
+    })
+
+    es.addEventListener('diet.updated', (e) => {
+      try {
+        const data = JSON.parse((e as MessageEvent).data) as { plans?: DietPlan[] }
+        if (data.plans) setDietPlans(data.plans)
       } catch {
         // ignore
       }
@@ -438,6 +455,7 @@ function AuthenticatedApp() {
     setCalendarOpen(false)
     setNotesOpen(false)
     setRadarOpen(false)
+    setDietOpen(false)
     setMobileTab('stage')
     const created = await api.createGoal(rawIntent, autonomy, attachments)
     upsertGoal(created)
@@ -576,6 +594,7 @@ function AuthenticatedApp() {
                 setCalendarOpen(false)
                 setNotesOpen(false)
                 setRadarOpen(false)
+                setDietOpen(false)
                 setMobileTab('stage')
               }}
               className="shrink-0 text-2xl tracking-tight text-[#F4F2EC] sm:text-3xl"
@@ -608,6 +627,33 @@ function AuthenticatedApp() {
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <LanguageToggle />
 
+            {/* Agentic Diet & Meal Studio Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDossierId(null)
+                setCalendarOpen(false)
+                setNotesOpen(false)
+                setRadarOpen(false)
+                setDietOpen((v) => !v)
+                setMobileTab('stage')
+              }}
+              aria-label={t('diet')}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition sm:px-3 ${
+                dietOpen
+                  ? 'border-emerald-400/50 bg-emerald-400/18 text-emerald-100'
+                  : 'border-white/[0.1] bg-white/[0.03] text-zinc-200 hover:border-emerald-400/35 hover:text-emerald-100'
+              }`}
+            >
+              <UtensilsCrossed className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+              <span className="hidden sm:inline">{t('diet')}</span>
+              {dietPlans.length > 0 && (
+                <span className="rounded-full bg-emerald-400/20 px-1.5 py-0.2 font-mono text-[10px] text-emerald-200">
+                  {dietPlans.length}
+                </span>
+              )}
+            </button>
+
             {/* Proactive Radar Hub (Watchers, Briefing, Bridges & Viral Lock) */}
             <button
               type="button"
@@ -615,6 +661,7 @@ function AuthenticatedApp() {
                 setActiveDossierId(null)
                 setCalendarOpen(false)
                 setNotesOpen(false)
+                setDietOpen(false)
                 setRadarTab('watchers')
                 setRadarOpen((v) => !v)
                 setMobileTab('stage')
@@ -642,6 +689,7 @@ function AuthenticatedApp() {
                 setActiveDossierId(null)
                 setCalendarOpen(false)
                 setRadarOpen(false)
+                setDietOpen(false)
                 const next = !notesOpen
                 setNotesOpen(next)
                 setMobileTab('stage')
@@ -669,6 +717,7 @@ function AuthenticatedApp() {
                 setActiveDossierId(null)
                 setNotesOpen(false)
                 setRadarOpen(false)
+                setDietOpen(false)
                 const next = !calendarOpen
                 setCalendarOpen(next)
                 setMobileTab(next ? 'calendar' : 'stage')
@@ -873,8 +922,22 @@ function AuthenticatedApp() {
 
         {/* Main Living Stage Grid */}
         <main className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 sm:gap-6 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_330px]">
-          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab === 'handled' && !selectedDossier && !calendarOpen && !notesOpen && !radarOpen ? 'hidden lg:block' : ''}`}>
-            {radarOpen ? (
+          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab === 'handled' && !selectedDossier && !calendarOpen && !notesOpen && !radarOpen && !dietOpen ? 'hidden lg:block' : ''}`}>
+            {dietOpen ? (
+              <DietWorkspace
+                plans={dietPlans}
+                onPlansChange={setDietPlans}
+                onOpenCalendar={() => {
+                  setDietOpen(false)
+                  setCalendarOpen(true)
+                  setMobileTab('calendar')
+                }}
+                onBack={() => {
+                  setDietOpen(false)
+                  setMobileTab('stage')
+                }}
+              />
+            ) : radarOpen ? (
               <ProactiveHub
                 user={user}
                 briefing={briefing}
@@ -1097,7 +1160,7 @@ function AuthenticatedApp() {
           </section>
 
           {/* Right Rail: Quiet Handled Index, Live Pulse & Deferred */}
-          <div className={`min-w-0 ${mobileTab !== 'handled' || Boolean(selectedDossier) || calendarOpen || notesOpen || radarOpen ? 'hidden lg:block' : 'block'}`}>
+          <div className={`min-w-0 ${mobileTab !== 'handled' || Boolean(selectedDossier) || calendarOpen || notesOpen || radarOpen || dietOpen ? 'hidden lg:block' : 'block'}`}>
             <PulseRail
               key={mobileTab}
               initialTab="handled"
@@ -1110,6 +1173,7 @@ function AuthenticatedApp() {
                 setCalendarOpen(false)
                 setNotesOpen(false)
                 setRadarOpen(false)
+                setDietOpen(false)
                 setRecentHandledBanner(null)
                 setMobileTab('stage')
               }}
@@ -1118,6 +1182,7 @@ function AuthenticatedApp() {
                 setCalendarOpen(false)
                 setNotesOpen(false)
                 setRadarOpen(false)
+                setDietOpen(false)
                 setMobileTab('stage')
               }}
               onDelete={(id) => void handleDeleteGoal(id)}
@@ -1139,10 +1204,11 @@ function AuthenticatedApp() {
               setCalendarOpen(false)
               setNotesOpen(false)
               setRadarOpen(false)
+              setDietOpen(false)
               setActiveDossierId(null)
             }}
             className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
-              mobileTab === 'stage' && !selectedDossier && !calendarOpen && !notesOpen && !radarOpen
+              mobileTab === 'stage' && !selectedDossier && !calendarOpen && !notesOpen && !radarOpen && !dietOpen
                 ? 'bg-amber-300/12 text-amber-200'
                 : 'text-zinc-400'
             }`}
@@ -1162,6 +1228,7 @@ function AuthenticatedApp() {
               setActiveDossierId(null)
               setNotesOpen(false)
               setRadarOpen(false)
+              setDietOpen(false)
               setCalendarOpen(true)
               setMobileTab('calendar')
             }}
@@ -1207,10 +1274,11 @@ function AuthenticatedApp() {
               setCalendarOpen(false)
               setNotesOpen(false)
               setRadarOpen(false)
+              setDietOpen(false)
               setMobileTab('handled')
             }}
             className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
-              mobileTab === 'handled' && !calendarOpen && !notesOpen && !radarOpen
+              mobileTab === 'handled' && !calendarOpen && !notesOpen && !radarOpen && !dietOpen
                 ? 'bg-emerald-400/12 text-emerald-200'
                 : 'text-zinc-400'
             }`}

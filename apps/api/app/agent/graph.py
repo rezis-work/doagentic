@@ -25,6 +25,7 @@ from app.agent.tools import (
 from app.config import get_settings
 from app.db.postgres import db
 from app.events.bus import event_bus
+from app.llm import make_chat_llm
 from app.schemas.models import (
     ActionButton,
     AttachmentMeta,
@@ -167,12 +168,7 @@ def _t(lang: Literal["en", "ka"], en: str, ka: str) -> str:
 
 
 def _get_llm(temperature: float = 0.3) -> ChatOpenAI:
-    settings = get_settings()
-    return ChatOpenAI(
-        api_key=settings.openai_api_key,
-        model=settings.openai_model,
-        temperature=temperature,
-    )
+    return make_chat_llm(temperature=temperature, reasoning_effort="low")
 
 
 async def _invoke_metered(

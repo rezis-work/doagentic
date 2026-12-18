@@ -12,6 +12,7 @@ from app.agent.graph import resolve_lang
 from app.config import get_settings
 from app.db.postgres import db
 from app.events.bus import event_bus
+from app.llm import make_chat_llm
 from app.schemas.models import CalendarAgentCommandResponse, CalendarEvent
 
 logger = logging.getLogger("do-agentic.calendar")
@@ -309,11 +310,9 @@ Rules:
 6. {lang_rule}
 """
 
-    llm = ChatOpenAI(
-        model=settings.openai_model,
-        api_key=settings.openai_api_key,
-        temperature=0.1,
-    ).with_structured_output(CalendarAgentPlan)
+    llm = make_chat_llm(temperature=0.1, reasoning_effort="low").with_structured_output(
+        CalendarAgentPlan
+    )
     cb = UsageMetadataCallbackHandler()
     plan: CalendarAgentPlan = await llm.ainvoke(prompt, config={"callbacks": [cb]})
     await _meter_tokens(user_id, None, "calendar_agent", cb)
@@ -506,11 +505,9 @@ If it is an undated brainstorm/gift/research request with no date or time, set `
 Keep `title` crisp (max 60 chars) in {"Georgian (ქართული)" if resolved_lang == "ka" else "English"}.
 Provide `starts_at_iso` with explicit offset ({now_local.strftime('%z')})."""
 
-        llm = ChatOpenAI(
-            model=settings.openai_model,
-            api_key=settings.openai_api_key,
-            temperature=0.0,
-        ).with_structured_output(AutoExtractEvent)
+        llm = make_chat_llm(temperature=0.0, reasoning_effort="low").with_structured_output(
+            AutoExtractEvent
+        )
         cb = UsageMetadataCallbackHandler()
         res: AutoExtractEvent = await llm.ainvoke(prompt, config={"callbacks": [cb]})
         await _meter_tokens(user_id, goal_id, "calendar_auto_extract", cb)

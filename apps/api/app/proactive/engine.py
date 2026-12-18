@@ -16,6 +16,7 @@ from app.auth.rate_limit_cache import guard_cache
 from app.config import get_settings
 from app.db.postgres import db
 from app.events.bus import event_bus
+from app.llm import openai_parse_kwargs
 from app.push.webpush import push_service
 from app.schemas.models import (
     ActionButton,
@@ -157,7 +158,6 @@ async def generate_morning_briefing(
         try:
             client = AsyncOpenAI(api_key=settings.openai_api_key)
             resp = await client.beta.chat.completions.parse(
-                model="gpt-4o-mini",
                 messages=[
                     {
                         "role": "system",
@@ -172,8 +172,7 @@ async def generate_morning_briefing(
                     {"role": "user", "content": context_blob},
                 ],
                 response_format=_BriefingDraft,
-                temperature=0.35,
-                max_tokens=700,
+                **openai_parse_kwargs(max_tokens=1200, temperature=0.35, reasoning_effort="low"),
             )
             parsed = resp.choices[0].message.parsed
             if parsed:
@@ -263,7 +262,6 @@ async def plan_watcher(
     try:
         client = AsyncOpenAI(api_key=settings.openai_api_key)
         resp = await client.beta.chat.completions.parse(
-            model="gpt-4o-mini",
             messages=[
                 {
                     "role": "system",
@@ -278,8 +276,7 @@ async def plan_watcher(
                 },
             ],
             response_format=_WatcherPlanSchema,
-            temperature=0.1,
-            max_tokens=180,
+            **openai_parse_kwargs(max_tokens=500, temperature=0.1, reasoning_effort="low"),
         )
         parsed = resp.choices[0].message.parsed
         if parsed:
@@ -345,7 +342,6 @@ async def check_watcher_live(
         try:
             client = AsyncOpenAI(api_key=settings.openai_api_key)
             resp = await client.beta.chat.completions.parse(
-                model="gpt-4o-mini",
                 messages=[
                     {
                         "role": "system",
@@ -367,8 +363,7 @@ async def check_watcher_live(
                     },
                 ],
                 response_format=_WatcherEvalSchema,
-                temperature=0.1,
-                max_tokens=400,
+                **openai_parse_kwargs(max_tokens=900, temperature=0.1, reasoning_effort="low"),
             )
             parsed = resp.choices[0].message.parsed
             if parsed:

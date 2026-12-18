@@ -18,6 +18,10 @@ from app.schemas.models import (
     CalendarEvent,
     CalendarPrefs,
     DecisionCardPayload,
+    DietDay,
+    DietGoalType,
+    DietGroceryItem,
+    DietPlan,
     FinalArtifact,
     GoalResponse,
     GoalStatus,
@@ -459,6 +463,37 @@ class Database:
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
                 """
+            )
+
+            # Agentic Diet Plans (Full recipes, macros, YouTube links & calendar sync)
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS diet_plans (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL,
+                    summary TEXT NOT NULL DEFAULT '',
+                    raw_prompt TEXT NOT NULL DEFAULT '',
+                    goal_type TEXT NOT NULL DEFAULT 'balanced',
+                    days_count INT NOT NULL DEFAULT 3,
+                    start_date TEXT NOT NULL,
+                    daily_calories_target INT NOT NULL DEFAULT 2000,
+                    daily_protein_g INT NOT NULL DEFAULT 120,
+                    daily_carbs_g INT NOT NULL DEFAULT 200,
+                    daily_fat_g INT NOT NULL DEFAULT 65,
+                    hydration_tip TEXT NOT NULL DEFAULT '',
+                    days_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    grocery_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    calendar_attached BOOLEAN NOT NULL DEFAULT FALSE,
+                    calendar_events_count INT NOT NULL DEFAULT 0,
+                    lang TEXT NOT NULL DEFAULT 'en',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_diet_plans_user_updated ON diet_plans (user_id, updated_at DESC);"
             )
 
     # ---------- Users & Sessions ----------
@@ -2479,6 +2514,200 @@ class Database:
             )
             updated = await cur2.fetchone()
         return dict(updated) if updated else None
+
+    # ---------- Agentic Diet Plans ----------
+
+    @staticmethod
+    def _row_to_diet_plan(row: dict[str, Any]) -> DietPlan:
+        days: list[DietDay] = []
+        for d in (row.get("days_json") or []):
+            try:
+                days.append(DietDay.model_validate(d))
+            except Exception:
+                pass
+        groceries: list[DietGroceryItem] = []
+        for g in (row.get("grocery_json") or []):
+            try:
+                groceries.append(DietGroceryItem.model_validate(g))
+            except Exception:
+                pass
+        gt = str(row.get("goal_type") or "balanced")
+        if gt not in (
+            "weight_loss", "muscle_gain", "balanced", "keto", "vegan", "mediterranean", "high_protein", "custom"
+        ):
+            gt = "balanced"
+        return DietPlan(
+            id=row["id"],
+            title=row["title"],
+            summary=row.get("summary") or "",
+            raw_prompt=row.get("raw_prompt") or "",
+            goal_type=gt,  # type: ignore[arg-type]
+            days_count=int(row.get("days_count") or len(days) or 1),
+            start_date=str(row["start_date"]),
+            daily_calories_target=int(row.get("daily_calories_target") or 2000),
+            daily_protein_g=int(row.get("daily_protein_g") or 120),
+            daily_carbs_g=int(row.get("daily_carbs_g") or 200),
+            daily_fat_g=int(row.get("daily_fat_g") or 65),
+            hydration_tip=row.get("hydration_tip") or "",
+            days=days,
+            grocery_list=groceries,
+            calendar_attached=bool(row.get("calendar_attached", False)),
+            calendar_events_count=int(row.get("calendar_events_count") or 0),
+            lang="ka" if row.get("lang") == "ka" else "en",
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    async def list_diet_plans(self, user_id: str, limit: int = 20) -> list[DietPlan]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT * FROM diet_plans
+                WHERE user_id = %s
+                ORDER BY updated_at DESC
+                LIMIT %s;
+                """,
+                (user_id, limit),
+            )
+            rows = await cur.fetchall()
+        return [self._row_to_diet_plan(r) for r in rows]
+
+    async def get_diet_plan(self, plan_id: str, user_id: str) -> DietPlan | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM diet_plans WHERE id = %s AND user_id = %s;",
+                (plan_id, user_id),
+            )
+            row = await cur.fetchone()
+        return self._row_to_diet_plan(row) if row else None
+
+    async def create_diet_plan(
+        self,
+        *,
+        user_id: str,
+        title: str,
+        summary: str,
+        raw_prompt: str,
+        goal_type: DietGoalType,
+        days_count: int,
+        start_date: str,
+        daily_calories_target: int,
+        daily_protein_g: int,
+        daily_carbs_g: int,
+        daily_fat_g: int,
+        hydration_tip: str,
+        days: list[DietDay],
+        grocery_list: list[DietGroceryItem],
+        calendar_attached: bool = False,
+        calendar_events_count: int = 0,
+        lang: str = "en",
+    ) -> DietPlan:
+        assert self.pool is not None
+        pid = f"diet_{uuid.uuid4().hex[:12]}"
+        now = datetime.now(timezone.utc)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO diet_plans (
+                    id, user_id, title, summary, raw_prompt, goal_type, days_count, start_date,
+                    daily_calories_target, daily_protein_g, daily_carbs_g, daily_fat_g,
+                    hydration_tip, days_json, grocery_json, calendar_attached,
+                    calendar_events_count, lang, created_at, updated_at
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s::jsonb, %s::jsonb, %s,
+                    %s, %s, %s, %s
+                )
+                RETURNING *;
+                """,
+                (
+                    pid,
+                    user_id,
+                    title,
+                    summary,
+                    raw_prompt,
+                    goal_type,
+                    days_count,
+                    start_date,
+                    daily_calories_target,
+                    daily_protein_g,
+                    daily_carbs_g,
+                    daily_fat_g,
+                    hydration_tip,
+                    json.dumps([d.model_dump() for d in days]),
+                    json.dumps([g.model_dump() for g in grocery_list]),
+                    calendar_attached,
+                    calendar_events_count,
+                    "ka" if lang == "ka" else "en",
+                    now,
+                    now,
+                ),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return self._row_to_diet_plan(row)
+
+    async def update_diet_plan(
+        self,
+        plan_id: str,
+        user_id: str,
+        *,
+        start_date: str | None = None,
+        days: list[DietDay] | None = None,
+        grocery_list: list[DietGroceryItem] | None = None,
+        calendar_attached: bool | None = None,
+        calendar_events_count: int | None = None,
+    ) -> DietPlan | None:
+        assert self.pool is not None
+        fields: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+        if start_date is not None:
+            fields.append("start_date = %s")
+            params.append(start_date)
+        if days is not None:
+            fields.append("days_json = %s::jsonb")
+            params.append(json.dumps([d.model_dump() for d in days]))
+        if grocery_list is not None:
+            fields.append("grocery_json = %s::jsonb")
+            params.append(json.dumps([g.model_dump() for g in grocery_list]))
+        if calendar_attached is not None:
+            fields.append("calendar_attached = %s")
+            params.append(calendar_attached)
+        if calendar_events_count is not None:
+            fields.append("calendar_events_count = %s")
+            params.append(calendar_events_count)
+        params.extend([plan_id, user_id])
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE diet_plans SET {', '.join(fields)} WHERE id = %s AND user_id = %s RETURNING *;",
+                tuple(params),
+            )
+            row = await cur.fetchone()
+        return self._row_to_diet_plan(row) if row else None
+
+    async def delete_diet_plan(self, plan_id: str, user_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM diet_plans WHERE id = %s AND user_id = %s;",
+                (plan_id, user_id),
+            )
+            return cur.rowcount > 0
+
+    async def delete_calendar_events_by_ids(self, user_id: str, event_ids: list[str]) -> int:
+        if not event_ids:
+            return 0
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM calendar_events WHERE user_id = %s AND id = ANY(%s);",
+                (user_id, event_ids),
+            )
+            return cur.rowcount
 
 
 db = Database()

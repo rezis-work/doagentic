@@ -159,6 +159,69 @@ export function PublicShareView({ slug }: PublicShareViewProps) {
                 </div>
               )}
 
+              {data.kind === 'diet' && data.diet_plan && (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="rounded-xl border border-amber-300/20 bg-amber-300/[0.05] px-3 py-2 text-xs">
+                      <span className="font-mono text-[10px] text-amber-200/80">Calories</span>
+                      <p className="font-mono text-sm font-semibold">{data.diet_plan.daily_calories_target} kcal</p>
+                    </div>
+                    <div className="rounded-xl border border-emerald-400/20 bg-emerald-400/[0.05] px-3 py-2 text-xs">
+                      <span className="font-mono text-[10px] text-emerald-200/80">Protein</span>
+                      <p className="font-mono text-sm font-semibold">{data.diet_plan.daily_protein_g}g</p>
+                    </div>
+                    <div className="rounded-xl border border-sky-400/20 bg-sky-400/[0.05] px-3 py-2 text-xs">
+                      <span className="font-mono text-[10px] text-sky-200/80">Carbs</span>
+                      <p className="font-mono text-sm font-semibold">{data.diet_plan.daily_carbs_g}g</p>
+                    </div>
+                    <div className="rounded-xl border border-violet-400/20 bg-violet-400/[0.05] px-3 py-2 text-xs">
+                      <span className="font-mono text-[10px] text-violet-200/80">Fat</span>
+                      <p className="font-mono text-sm font-semibold">{data.diet_plan.daily_fat_g}g</p>
+                    </div>
+                  </div>
+
+                  {(data.diet_plan.days ?? []).map((day) => (
+                    <div key={day.day_number} className="space-y-3 rounded-xl border border-white/[0.08] bg-[#0B0C0F]/70 p-4">
+                      <h3 className="font-mono text-xs uppercase tracking-wider text-emerald-300">
+                        Day {day.day_number} ({day.date_iso}) · {day.total_calories} kcal {day.theme ? `— ${day.theme}` : ''}
+                      </h3>
+                      {(day.meals ?? []).map((meal) => (
+                        <div key={meal.id} className="rounded-xl border border-white/[0.07] bg-[#12151D] p-3.5 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-[#F4F2EC]">
+                              <span className="mr-2 font-mono text-amber-200">{meal.time_local}</span>
+                              {meal.name} ({meal.calories} kcal)
+                            </p>
+                            {meal.youtube_url && (
+                              <a
+                                href={meal.youtube_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-100"
+                              >
+                                ▶ YouTube
+                              </a>
+                            )}
+                          </div>
+                          {(meal.ingredients ?? []).length > 0 && (
+                            <p className="mt-2 text-zinc-400">
+                              <strong className="text-zinc-200">Ingredients:</strong> {(meal.ingredients ?? []).join(', ')}
+                            </p>
+                          )}
+                          {(meal.recipe_steps ?? []).length > 0 && (
+                            <ol className="mt-2 list-decimal space-y-1 pl-4 text-zinc-300">
+                              {(meal.recipe_steps ?? []).map((s, idx) => (
+                                <li key={idx}>{s}</li>
+                              ))}
+                            </ol>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-amber-300/[0.05] px-4 py-3.5">
                 <p className="text-xs text-zinc-300">
                   Curated autonomously with <strong className="text-white">do.</strong> — Agentic-as-a-Service.

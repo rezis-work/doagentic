@@ -231,10 +231,10 @@ class UpdateAutonomyRequest(BaseModel):
 
 
 ActivityStepType = Literal[
-    "info", "search", "memory", "card", "done", "error", "calendar", "note"
+    "info", "search", "memory", "card", "done", "error", "calendar", "note", "diet"
 ]
 _VALID_ACTIVITY_STEP_TYPES = {
-    "info", "search", "memory", "card", "done", "error", "calendar", "note"
+    "info", "search", "memory", "card", "done", "error", "calendar", "note", "diet"
 }
 
 
@@ -343,6 +343,7 @@ class StageSnapshotResponse(BaseModel):
     calendar_events: list["CalendarEvent"] = Field(default_factory=list)
     calendar_prefs: "CalendarPrefs | None" = None
     notes: list["QuickNote"] = Field(default_factory=list)
+    diet_plans: list["DietPlan"] = Field(default_factory=list)
     briefing: "MorningBriefing | None" = None
     briefing_prefs: "BriefingPrefs | None" = None
     watchers: list["WatcherItem"] = Field(default_factory=list)
@@ -788,20 +789,20 @@ class TelegramLinkCodeResponse(BaseModel):
 
 
 class CreateShareRequest(BaseModel):
-    kind: Literal["note", "dossier"]
+    kind: Literal["note", "dossier", "diet"]
     source_id: str = Field(min_length=3, max_length=80)
 
 
 class CreateShareResponse(BaseModel):
     slug: str
     share_url: str
-    kind: Literal["note", "dossier"]
+    kind: Literal["note", "dossier", "diet"]
     title: str
 
 
 class PublicShareResponse(BaseModel):
     slug: str
-    kind: Literal["note", "dossier"]
+    kind: Literal["note", "dossier", "diet"]
     title: str
     subtitle: str = ""
     creator_name: str = "Atlas"
@@ -809,6 +810,7 @@ class PublicShareResponse(BaseModel):
     created_at: datetime
     note: QuickNote | None = None
     dossier: FinalArtifact | None = None
+    diet_plan: "DietPlan | None" = None
 
 
 class PublicLockWinner(BaseModel):
@@ -865,4 +867,96 @@ class PublicLockAttemptResponse(BaseModel):
     next_challenge_message: str | None = None
 
 
+# ---------- Agentic Diet Plans (Recipes + Macros + YouTube + Calendar Sync) ----------
+
+DietMealSlot = Literal[
+    "breakfast", "morning_snack", "lunch", "afternoon_snack", "dinner", "evening_snack"
+]
+DietGoalType = Literal[
+    "weight_loss", "muscle_gain", "balanced", "keto", "vegan", "mediterranean", "high_protein", "custom"
+]
+
+
+class DietMeal(BaseModel):
+    id: str
+    slot: DietMealSlot = "lunch"
+    time_local: str = "13:00"
+    name: str
+    calories: int = 0
+    protein_g: int = 0
+    carbs_g: int = 0
+    fat_g: int = 0
+    prep_mins: int = 15
+    ingredients: list[str] = Field(default_factory=list)
+    recipe_steps: list[str] = Field(default_factory=list)
+    chef_tip: str = ""
+    youtube_url: str = ""
+    youtube_title: str = ""
+    calendar_event_id: str | None = None
+
+
+class DietDay(BaseModel):
+    day_number: int
+    date_iso: str
+    theme: str = ""
+    total_calories: int = 0
+    meals: list[DietMeal] = Field(default_factory=list)
+
+
+class DietGroceryItem(BaseModel):
+    id: str
+    name: str
+    amount: str = ""
+    category: str = "Produce"
+    checked: bool = False
+
+
+class DietPlan(BaseModel):
+    id: str
+    title: str
+    summary: str = ""
+    raw_prompt: str = ""
+    goal_type: DietGoalType = "balanced"
+    days_count: int = 3
+    start_date: str
+    daily_calories_target: int = 2000
+    daily_protein_g: int = 120
+    daily_carbs_g: int = 200
+    daily_fat_g: int = 65
+    hydration_tip: str = ""
+    days: list[DietDay] = Field(default_factory=list)
+    grocery_list: list[DietGroceryItem] = Field(default_factory=list)
+    calendar_attached: bool = False
+    calendar_events_count: int = 0
+    lang: LangCode = "en"
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreateDietPlanRequest(BaseModel):
+    prompt: str = Field(min_length=3, max_length=1500)
+    days_count: int | None = Field(default=None, ge=1, le=7)
+    daily_calories: int | None = Field(default=None, ge=900, le=6000)
+    start_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    attach_to_calendar: bool = True
+    timezone: str | None = None
+    lang: LangCode = "en"
+
+
+class AttachDietCalendarRequest(BaseModel):
+    start_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    timezone: str | None = None
+
+
+class DietPlanActionResponse(BaseModel):
+    plan: DietPlan
+    calendar_events_created: int = 0
+    agent_reply: str = ""
+
+
+class DietPlansListResponse(BaseModel):
+    plans: list[DietPlan] = Field(default_factory=list)
+
+
 StageSnapshotResponse.model_rebuild()
+PublicShareResponse.model_rebuild()

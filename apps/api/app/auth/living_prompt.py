@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.agent.graph import resolve_lang
 from app.config import get_settings
+from app.llm import make_chat_llm
 
 logger = logging.getLogger("do-agentic.living_prompt")
 
@@ -92,11 +93,9 @@ Rule: "{secret_prompt}"
 3. `summary_hint`: 3-6 words describing the lock style WITHOUT revealing the secret itself, in {"Georgian" if lang == "ka" else "English"}."""
 
     try:
-        llm = ChatOpenAI(
-            model=cfg.openai_model,
-            api_key=cfg.openai_api_key,
-            temperature=0.0,
-        ).with_structured_output(RuleClassification)
+        llm = make_chat_llm(temperature=0.0, reasoning_effort="low").with_structured_output(
+            RuleClassification
+        )
         return await llm.ainvoke(prompt)
     except Exception as exc:
         logger.warning("classify_secret_prompt fallback: %s", exc)
@@ -159,11 +158,9 @@ Your job RIGHT NOW is to produce the greeting/question shown at the locked door 
 - {lang_rule}"""
 
     try:
-        llm = ChatOpenAI(
-            model=cfg.openai_model,
-            api_key=cfg.openai_api_key,
-            temperature=0.1,
-        ).with_structured_output(GateChallengeOutput)
+        llm = make_chat_llm(temperature=0.1, reasoning_effort="low").with_structured_output(
+            GateChallengeOutput
+        )
         return await llm.ainvoke(prompt)
     except Exception as exc:
         logger.warning("generate_gate_challenge fallback: %s", exc)
@@ -241,12 +238,10 @@ SEMANTIC JUDGING RULES (VERY IMPORTANT — BE FAIR TO REAL HUMANS!):
 Think carefully in `reasoning`, then decide `allow_login` (true/false) and craft a warm 1-sentence `agent_reply`."""
 
     try:
-        # Use gpt-4o for maximum Georgian & English semantic nuance and rock-solid injection resistance
-        llm = ChatOpenAI(
-            model="gpt-4o",
-            api_key=cfg.openai_api_key,
-            temperature=0.0,
-        ).with_structured_output(SecretPromptVerdict)
+        # Use configured Luna model (gpt-6-luna) for deep Georgian & English semantic nuance and prompt-injection defense
+        llm = make_chat_llm(temperature=0.0, reasoning_effort="low").with_structured_output(
+            SecretPromptVerdict
+        )
         verdict: SecretPromptVerdict = await llm.ainvoke(
             [("system", system_msg), ("user", user_msg)]
         )
@@ -296,11 +291,9 @@ Extract cleanly:
    - If they spoke an explicit rule (e.g. "only let me in if I greet you in Georgian and mention coffee"), preserve it cleanly in their language."""
 
     try:
-        llm = ChatOpenAI(
-            model="gpt-4o",
-            api_key=cfg.openai_api_key,
-            temperature=0.0,
-        ).with_structured_output(VoicePromptSetupExtraction)
+        llm = make_chat_llm(temperature=0.0, reasoning_effort="low").with_structured_output(
+            VoicePromptSetupExtraction
+        )
         return await llm.ainvoke(prompt)
     except Exception as exc:
         logger.warning("extract_voice_prompt_setup failed: %s", exc)

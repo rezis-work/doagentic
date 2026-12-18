@@ -8,6 +8,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
+from app.llm import openai_parse_kwargs
 from app.schemas.models import NoteAccent, NoteCategory, NoteChecklistItem
 
 logger = logging.getLogger("do-agentic.notes")
@@ -167,14 +168,12 @@ async def beautify_quick_note(
     try:
         client = AsyncOpenAI(api_key=settings.openai_api_key)
         resp = await client.beta.chat.completions.parse(
-            model="gpt-4o-mini",
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_msg},
             ],
             response_format=_BeautifiedNoteSchema,
-            temperature=0.25,
-            max_tokens=1200,
+            **openai_parse_kwargs(max_tokens=1600, temperature=0.25, reasoning_effort="low"),
         )
         parsed = resp.choices[0].message.parsed
         usage = resp.usage

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.agent.graph import resolve_lang
 from app.auth.security import WORDS
 from app.config import get_settings
+from app.llm import make_chat_llm
 
 logger = logging.getLogger("do-agentic.voice")
 
@@ -134,11 +135,9 @@ Extract up to 8 plausible secret access code candidates (MOST LIKELY FIRST):
 6. If the transcript is just noise or has no code at all, return empty `candidate_codes` and `intent: "unclear"`."""
 
     try:
-        llm = ChatOpenAI(
-            model=cfg.openai_model,
-            api_key=cfg.openai_api_key,
-            temperature=0.0,
-        ).with_structured_output(SpokenAuthExtraction)
+        llm = make_chat_llm(temperature=0.0, reasoning_effort="low").with_structured_output(
+            SpokenAuthExtraction
+        )
         return await llm.ainvoke(prompt)
     except Exception as exc:
         logger.warning("Spoken code extraction failed: %s", exc)
@@ -180,11 +179,9 @@ Extract:
 Do not invent values that weren't spoken."""
 
     try:
-        llm = ChatOpenAI(
-            model=cfg.openai_model,
-            api_key=cfg.openai_api_key,
-            temperature=0.0,
-        ).with_structured_output(SpokenAwakenExtraction)
+        llm = make_chat_llm(temperature=0.0, reasoning_effort="low").with_structured_output(
+            SpokenAwakenExtraction
+        )
         return await llm.ainvoke(prompt)
     except Exception as exc:
         logger.warning("Spoken awaken extraction failed: %s", exc)
@@ -258,11 +255,9 @@ Instructions:
 - {lang_rule}"""
 
     try:
-        llm = ChatOpenAI(
-            model=cfg.openai_model,
-            api_key=cfg.openai_api_key,
-            temperature=0.2,
-        ).with_structured_output(VoiceGateDecision)
+        llm = make_chat_llm(temperature=0.2, reasoning_effort="low").with_structured_output(
+            VoiceGateDecision
+        )
         dec: VoiceGateDecision = await llm.ainvoke(prompt)
         # Never allow LLM to override cryptographic/biometric security invariant
         return VoiceGateDecision(allow_login=(must_allow and not must_deny), agent_reply=dec.agent_reply)

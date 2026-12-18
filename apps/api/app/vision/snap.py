@@ -8,6 +8,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
+from app.llm import openai_parse_kwargs
 from app.schemas.models import NoteAccent, NoteCategory, NoteChecklistItem
 
 logger = logging.getLogger("do-agentic.vision")
@@ -126,7 +127,6 @@ async def analyze_snap_image(
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
     resp = await client.beta.chat.completions.parse(
-        model="gpt-4o",
         messages=[
             {"role": "system", "content": system_prompt},
             {
@@ -138,8 +138,7 @@ async def analyze_snap_image(
             },
         ],
         response_format=_SnapVisionSchema,
-        temperature=0.2,
-        max_tokens=1400,
+        **openai_parse_kwargs(max_tokens=1800, temperature=0.2, reasoning_effort="low"),
     )
     parsed = resp.choices[0].message.parsed
     usage = resp.usage
