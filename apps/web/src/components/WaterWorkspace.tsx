@@ -151,6 +151,25 @@ export function WaterWorkspace({ onOpenCalendar }: WaterWorkspaceProps) {
     }
   }
 
+  const handleSyncCalendarCups = async () => {
+    setLoggingBusy(true)
+    setErrMsg(null)
+    try {
+      const res = await api.syncHydrationCalendar()
+      applySnapshot(res)
+      setBanner(
+        res.agent_reply ||
+          (isKa
+            ? '📅 კალენდარში ყველა ჭიქის საათი დაემატა (10 წთ ადრე შეხსენებით)!'
+            : '📅 Synced every cup hour to Calendar (10m-before alerts)!'),
+      )
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Could not sync calendar cups')
+    } finally {
+      setLoggingBusy(false)
+    }
+  }
+
   const handleLog = async (payload: { slot_id?: string; add_ml?: number }) => {
     setLoggingBusy(true)
     try {
@@ -603,6 +622,15 @@ export function WaterWorkspace({ onOpenCalendar }: WaterWorkspaceProps) {
                     <span>{isKa ? 'მთელი წლით (365დ)' : 'Whole Year (365d)'}</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  disabled={loggingBusy}
+                  onClick={() => void handleSyncCalendarCups()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-400/20 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${loggingBusy ? 'animate-spin' : ''}`} />
+                  <span>{isKa ? 'ყველა ჭიქა კალენდარში' : 'Sync Every Cup'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={onOpenCalendar}

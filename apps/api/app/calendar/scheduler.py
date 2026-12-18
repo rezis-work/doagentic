@@ -3,6 +3,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from psycopg_pool import PoolTimeout
+
 from app.db.postgres import db
 from app.hydration.coach import run_hydration_reminder_tick
 from app.push.webpush import push_service
@@ -133,6 +135,9 @@ async def calendar_reminder_loop(stop_event: asyncio.Event) -> None:
         try:
             await run_reminder_tick()
             await run_hydration_reminder_tick()
+        except PoolTimeout:
+            logger.warning("Scheduler hit PoolTimeout — triggering DB pool recovery")
+            await db.recover_pool()
         except Exception:
             logger.exception("Calendar / Hydration reminder tick failed")
         try:

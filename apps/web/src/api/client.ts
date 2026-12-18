@@ -908,6 +908,11 @@ export const api = {
       method: 'PATCH',
     }),
 
+  syncHydrationCalendar: () =>
+    request<HydrationActionResponse>('/api/hydration/sync-calendar', {
+      method: 'POST',
+    }),
+
   deleteHydrationPlan: () =>
     request<{ status: string }>('/api/hydration/plan', { method: 'DELETE' }),
 

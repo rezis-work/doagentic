@@ -46,6 +46,7 @@ const REMINDER_PRESETS = [
   { mins: 60, en: '1h', ka: '1სთ' },
   { mins: 30, en: '30m', ka: '30წთ' },
   { mins: 15, en: '15m', ka: '15წთ' },
+  { mins: 10, en: '10m', ka: '10წთ' },
   { mins: 0, en: 'At time', ka: 'ზუსტ დროს' },
 ] as const
 
@@ -128,6 +129,7 @@ export function CalendarWorkspace({
     return new Date(now.getFullYear(), now.getMonth(), 1)
   })
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null)
+  const [showAllFutureWater, setShowAllFutureWater] = useState(false)
 
   // Load full calendar + VAPID key + device subscription state
   useEffect(() => {
@@ -316,13 +318,14 @@ export function CalendarWorkspace({
     return eventsByDay.get(selectedDayKey) || []
   }, [events, eventsByDay, selectedDayKey])
 
-  const groupedAgenda = useMemo(() => {
+  const { groupedAgenda, hiddenFutureWaterCount } = useMemo(() => {
     const now = new Date()
     const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
     const todayList: CalendarEvent[] = []
     const tomorrowList: CalendarEvent[] = []
     const upcomingList: CalendarEvent[] = []
     const pastList: CalendarEvent[] = []
+    let hiddenWater = 0
 
     for (const ev of filteredEvents) {
       const start = new Date(ev.starts_at)
@@ -333,16 +336,25 @@ export function CalendarWorkspace({
       } else if (sameLocalDay(start, tomorrow)) {
         tomorrowList.push(ev)
       } else {
+        // When viewing all days (no specific day picked), keep distant future water cups
+        // collapsed behind a 1-tap expand toggle while Today, Tomorrow & any clicked day show every cup!
+        if (!selectedDayKey && !showAllFutureWater && ev.title.startsWith('💧')) {
+          hiddenWater += 1
+          continue
+        }
         upcomingList.push(ev)
       }
     }
-    return [
-      { key: 'today', label: t('calendar_today'), items: todayList },
-      { key: 'tomorrow', label: t('calendar_tomorrow'), items: tomorrowList },
-      { key: 'upcoming', label: t('calendar_upcoming'), items: upcomingList },
-      { key: 'past', label: t('calendar_past'), items: pastList },
-    ].filter((g) => g.items.length > 0)
-  }, [filteredEvents, t])
+    return {
+      groupedAgenda: [
+        { key: 'today', label: t('calendar_today'), items: todayList },
+        { key: 'tomorrow', label: t('calendar_tomorrow'), items: tomorrowList },
+        { key: 'upcoming', label: t('calendar_upcoming'), items: upcomingList },
+        { key: 'past', label: t('calendar_past'), items: pastList },
+      ].filter((g) => g.items.length > 0),
+      hiddenFutureWaterCount: hiddenWater,
+    }
+  }, [filteredEvents, selectedDayKey, showAllFutureWater, t])
 
   const weekdayLabels =
     lang === 'ka'
@@ -858,6 +870,22 @@ export function CalendarWorkspace({
                 })}
               </div>
             ))
+          )}
+
+          {!selectedDayKey && (hiddenFutureWaterCount > 0 || showAllFutureWater) && (
+            <button
+              type="button"
+              onClick={() => setShowAllFutureWater((v) => !v)}
+              className="w-full rounded-xl border border-sky-400/25 bg-sky-400/[0.06] px-3 py-2 text-xs font-medium text-sky-200 transition hover:bg-sky-400/[0.12]"
+            >
+              {showAllFutureWater
+                ? lang === 'ka'
+                  ? '💧 მომდევნო დღეების წყლის ჭიქების ჩაკეცვა (დააჭირე დღეს კალენდარში)'
+                  : '💧 Collapse future water cups (tap any day on the calendar to inspect)'
+                : lang === 'ka'
+                  ? `💧 +${hiddenFutureWaterCount} დაგეგმილი წყლის ჭიქა მომდევნო დღეებში — აჩვენე ყველა`
+                  : `💧 +${hiddenFutureWaterCount} scheduled water cups on future days — show all`}
+            </button>
           )}
         </div>
       </div>

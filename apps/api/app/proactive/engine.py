@@ -652,8 +652,12 @@ async def proactive_background_loop(stop_event: asyncio.Event) -> None:
                     await process_due_bog_renewals()
                 except Exception:
                     logger.exception("BOG auto-renewal cycle error")
-        except Exception:
-            logger.exception("Proactive loop cycle error")
+        except Exception as exc:
+            if type(exc).__name__ == "PoolTimeout":
+                logger.warning("Proactive loop hit PoolTimeout — triggering DB pool recovery")
+                await db.recover_pool()
+            else:
+                logger.exception("Proactive loop cycle error")
 
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=60.0)

@@ -1,6 +1,9 @@
+import asyncio
 import json
+import logging
 import math
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -8,6 +11,8 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from pydantic import TypeAdapter
+
+logger = logging.getLogger("do-agentic.db")
 
 from app.config import get_settings
 from app.llm import ModelTask, resolve_model_for_tier, resolve_tier_spec
@@ -72,18 +77,20 @@ class Database:
         self.settings = get_settings()
         self.pool: AsyncConnectionPool | None = None
         self.has_pgvector: bool = False
+        self._recover_lock = asyncio.Lock()
+        self._last_recover_at: float = 0.0
 
-    async def open(self) -> None:
-        self.pool = AsyncConnectionPool(
+    def _build_pool(self) -> AsyncConnectionPool:
+        return AsyncConnectionPool(
             conninfo=self.settings.normalized_database_url,
             min_size=1,
-            max_size=10,
+            max_size=6,
             open=False,
             check=AsyncConnectionPool.check_connection,
             max_idle=120.0,
             max_lifetime=1200.0,
-            reconnect_timeout=60.0,
-            timeout=20.0,
+            reconnect_timeout=600.0,
+            timeout=12.0,
             kwargs={
                 "autocommit": True,
                 "prepare_threshold": 0,
@@ -95,8 +102,38 @@ class Database:
                 "keepalives_count": 3,
             },
         )
+
+    async def open(self) -> None:
+        self.pool = self._build_pool()
         await self.pool.open()
         await self.init_schema()
+
+    async def recover_pool(self) -> None:
+        """Self-heal a wedged or exhausted connection pool (e.g. after a Postgres restart)."""
+        async with self._recover_lock:
+            now = time.monotonic()
+            if now - self._last_recover_at < 5.0:
+                return
+            self._last_recover_at = now
+            logger.warning("Recovering PostgreSQL connection pool after timeout / disconnect")
+            old_pool = self.pool
+            new_pool = self._build_pool()
+            try:
+                await new_pool.open(wait=True, timeout=15.0)
+                self.pool = new_pool
+                logger.info("PostgreSQL connection pool recovered cleanly")
+            except Exception as exc:
+                logger.error("PostgreSQL pool recovery attempt failed: %s", exc)
+                try:
+                    await new_pool.close()
+                except Exception:
+                    pass
+                return
+            if old_pool is not None:
+                try:
+                    await old_pool.close(timeout=5.0)
+                except Exception:
+                    pass
 
     async def close(self) -> None:
         if self.pool is not None:
@@ -1975,7 +2012,7 @@ class Database:
             assert row is not None
             return self._row_to_calendar_event(row)
 
-    async def list_calendar_events(self, user_id: str, limit: int = 250) -> list[CalendarEvent]:
+    async def list_calendar_events(self, user_id: str, limit: int = 1500) -> list[CalendarEvent]:
         assert self.pool is not None
         async with self.pool.connection() as conn:
             cur = await conn.execute(
@@ -1989,6 +2026,128 @@ class Database:
             )
             rows = await cur.fetchall()
             return [self._row_to_calendar_event(r) for r in rows]
+
+    async def create_calendar_events_bulk(
+        self,
+        user_id: str,
+        items: list[dict[str, Any]],
+    ) -> list[str]:
+        """Fast single-connection bulk insert for multi-slot schedules (e.g. per-cup hydration)."""
+        if not items:
+            return []
+        assert self.pool is not None
+        created_ids: list[str] = []
+        rows_to_insert: list[tuple[Any, ...]] = []
+        for item in items:
+            ev_id = f"cal_{uuid.uuid4().hex[:12]}"
+            created_ids.append(ev_id)
+            starts_at: datetime = item["starts_at"]
+            ends_at: datetime = item.get("ends_at") or (starts_at + timedelta(minutes=15))
+            reminders = self._clean_reminders(item.get("remind_before_mins") or [])
+            rows_to_insert.append(
+                (
+                    ev_id,
+                    user_id,
+                    item.get("goal_id"),
+                    str(item.get("title") or "").strip()[:160],
+                    str(item.get("notes") or "").strip()[:1000],
+                    str(item.get("location") or "").strip()[:200],
+                    starts_at,
+                    ends_at,
+                    bool(item.get("all_day", False)),
+                    str(item.get("source") or "agent"),
+                    reminders,
+                )
+            )
+        async with self.pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    """
+                    INSERT INTO calendar_events (
+                        id, user_id, goal_id, title, notes, location,
+                        starts_at, ends_at, all_day, source, remind_before_mins
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                    """,
+                    rows_to_insert,
+                )
+        return created_ids
+
+    async def delete_calendar_events_bulk(self, user_id: str, event_ids: list[str]) -> int:
+        if not event_ids:
+            return 0
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM calendar_events WHERE user_id = %s AND id = ANY(%s);",
+                (user_id, event_ids),
+            )
+            return int(cur.rowcount or 0)
+
+    async def set_calendar_events_reminders_bulk(
+        self,
+        user_id: str,
+        event_ids: list[str],
+        remind_before_mins: list[int],
+    ) -> int:
+        if not event_ids:
+            return 0
+        assert self.pool is not None
+        cleaned = self._clean_reminders(remind_before_mins)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE calendar_events
+                SET remind_before_mins = %s, updated_at = NOW()
+                WHERE user_id = %s AND id = ANY(%s);
+                """,
+                (cleaned, user_id, event_ids),
+            )
+            return int(cur.rowcount or 0)
+
+    async def sync_hydration_cup_event_status(
+        self,
+        user_id: str,
+        event_ids: list[str],
+        starts_at_utc: datetime,
+        *,
+        done: bool,
+    ) -> None:
+        """Mark a specific cup's calendar event done/scheduled when logged in WaterWorkspace."""
+        if not event_ids:
+            return
+        assert self.pool is not None
+        lo = starts_at_utc - timedelta(minutes=2)
+        hi = starts_at_utc + timedelta(minutes=2)
+        next_status = "done" if done else "scheduled"
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE calendar_events
+                SET status = %s, updated_at = NOW()
+                WHERE user_id = %s
+                  AND id = ANY(%s)
+                  AND starts_at >= %s
+                  AND starts_at <= %s;
+                """,
+                (next_status, user_id, event_ids, lo, hi),
+            )
+
+    async def get_latest_calendar_event_start(self, user_id: str, event_ids: list[str]) -> datetime | None:
+        if not event_ids:
+            return None
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT MAX(starts_at) AS max_start
+                FROM calendar_events
+                WHERE user_id = %s AND id = ANY(%s);
+                """,
+                (user_id, event_ids),
+            )
+            row = await cur.fetchone()
+            return row["max_start"] if row and row.get("max_start") else None
 
     async def get_calendar_event(self, event_id: str, user_id: str) -> CalendarEvent | None:
         assert self.pool is not None
@@ -2077,10 +2236,11 @@ class Database:
                 JOIN users u ON u.id = e.user_id
                 LEFT JOIN user_calendar_prefs p ON p.user_id = e.user_id
                 WHERE e.status = 'scheduled'
+                  AND COALESCE(array_length(e.remind_before_mins, 1), 0) > 0
                   AND e.starts_at >= %s
                   AND e.starts_at <= %s
                 ORDER BY e.starts_at ASC
-                LIMIT 400;
+                LIMIT 2500;
                 """,
                 (window_start, window_end),
             )

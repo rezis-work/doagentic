@@ -145,40 +145,53 @@ class _HydrationAdjustDraft(BaseModel):
     agent_reply: str = Field(description="Warm 1-2 sentence reply in user's language")
 
 
-# ---------- Calendar Sync (Clean Daily Schedule Cards — Zero Calendar Spam!) ----------
+# ---------- Calendar Sync (Every Cup Hour + 10m-Before & Exact-Time Alerts!) ----------
+
+HYDRATION_CUP_REMINDERS = [10, 0]  # 10 min before each cup + exact cup time
 
 
-def _format_hydration_calendar_notes(plan: HydrationPlan) -> str:
+def _parse_hhmm(raw: str, default_h: int = 8, default_m: int = 0) -> tuple[int, int]:
+    try:
+        parts = raw.strip().split(":")
+        return max(0, min(23, int(parts[0]))), max(0, min(59, int(parts[1])))
+    except Exception:
+        return default_h, default_m
+
+
+def _format_cup_calendar_notes(plan: HydrationPlan, slot: HydrationSlot, cup_index: int) -> str:
     is_ka = plan.lang == "ka"
+    total_cups = len(plan.slots)
     lines: list[str] = [
         (
-            f"💧 დღიური მიზანი: {plan.daily_target_liters:.2f} ლ ({plan.daily_target_ml:,} მლ)"
+            f"💧 ჭიქა {cup_index}/{total_cups} · {slot.amount_ml} მლ ({slot.time_local})"
             if is_ka
-            else f"💧 Daily Target: {plan.daily_target_liters:.2f} L ({plan.daily_target_ml:,} ml)"
+            else f"💧 Cup {cup_index}/{total_cups} · {slot.amount_ml} ml ({slot.time_local})"
         ),
-        "",
+        (
+            f"🎯 დღიური მიზანი: {plan.daily_target_liters:.2f} ლ ({plan.daily_target_ml:,} მლ)"
+            if is_ka
+            else f"🎯 Daily Target: {plan.daily_target_liters:.2f} L ({plan.daily_target_ml:,} ml)"
+        ),
     ]
-    for s in plan.slots:
-        tip = f" — {s.tip}" if s.tip else ""
-        lines.append(f"• {s.time_local} · {s.amount_ml} ml · {s.label}{tip}")
+    if slot.tip:
+        lines.append(f"💡 {slot.tip}")
     if plan.medical_safety_note:
-        lines.append("")
         lines.append(f"🩺 {plan.medical_safety_note}")
-    lines.append("")
     lines.append(
-        f"📅 აქტიურია: {plan.start_date} → {plan.active_until} ({'მთელი წელი' if plan.schedule_span == 'year' else '1 თვე'})"
+        f"📅 გეგმა: {plan.start_date} → {plan.active_until} ({'მთელი წელი' if plan.schedule_span == 'year' else '1 თვე'})"
         if is_ka
-        else f"📅 Active schedule: {plan.start_date} → {plan.active_until} ({'Full Year (365d)' if plan.schedule_span == 'year' else '1 Month'})"
+        else f"📅 Schedule: {plan.start_date} → {plan.active_until} ({'Full Year (365d)' if plan.schedule_span == 'year' else '1 Month'})"
     )
     return "\n".join(lines)
 
 
 async def detach_hydration_from_calendar(user_id: str, plan: HydrationPlan) -> None:
-    for ev_id in plan.calendar_event_ids:
-        try:
-            await db.delete_calendar_event(ev_id, user_id)
-        except Exception:
-            pass
+    if not plan.calendar_event_ids:
+        return
+    try:
+        await db.delete_calendar_events_bulk(user_id, plan.calendar_event_ids)
+    except Exception:
+        logger.exception("Bulk detach hydration calendar events failed for user %s", user_id)
 
 
 async def attach_hydration_window_to_calendar(
@@ -190,9 +203,9 @@ async def attach_hydration_window_to_calendar(
     replace_existing: bool = True,
 ) -> tuple[HydrationPlan, int]:
     """
-    Attach 1 clean daily Hydration Schedule card per day for `window_days` (max 31 days at a time
-    so Calendar stays crisp while the dedicated Push Reminder Engine fires exact per-slot alerts
-    across the full month OR full 365-day year!).
+    Create an individual Calendar event for EVERY scheduled water cup/hour across `window_days`
+    (30 days per batch; Full Year plans auto-roll forward in the background) so every cup appears
+    at its exact hour and triggers reminders 10 minutes BEFORE each cup + at cup time!
     """
     if replace_existing and plan.calendar_event_ids:
         await detach_hydration_from_calendar(user_id, plan)
@@ -201,46 +214,40 @@ async def attach_hydration_window_to_calendar(
         existing_ids = list(plan.calendar_event_ids)
 
     tz = _safe_tz(plan.timezone)
-    first_time = plan.slots[0].time_local if plan.slots else plan.wake_time
-    hh, mm = 8, 0
-    try:
-        p = first_time.split(":")
-        hh, mm = max(0, min(23, int(p[0]))), max(0, min(59, int(p[1])))
-    except Exception:
-        pass
-
-    notes_body = _format_hydration_calendar_notes(plan)
     is_ka = plan.lang == "ka"
-    ev_title = (
-        f"💧 წყლის გეგმა · {plan.daily_target_liters:.2f} ლ ({len(plan.slots)} მიღება)"
-        if is_ka
-        else f"💧 Hydration Plan · {plan.daily_target_liters:.2f} L ({len(plan.slots)} glasses)"
-    )
+    reminders = list(HYDRATION_CUP_REMINDERS) if plan.push_reminders_enabled else []
 
     end_bound = date.fromisoformat(plan.active_until)
-    new_ids: list[str] = []
     days_to_create = max(1, min(31, int(window_days)))
 
+    bulk_items: list[dict[str, Any]] = []
     for offset in range(days_to_create):
         d = window_start + timedelta(days=offset)
         if d > end_bound:
             break
-        starts_local = datetime.combine(d, dt_time(hh, mm), tzinfo=tz)
-        ends_local = starts_local + timedelta(minutes=30)
-        ev = await db.create_calendar_event(
-            user_id=user_id,
-            title=ev_title,
-            notes=notes_body,
-            location="",
-            starts_at=starts_local.astimezone(timezone.utc),
-            ends_at=ends_local.astimezone(timezone.utc),
-            all_day=False,
-            source="agent",
-            # Empty remind_before_mins because our dedicated exact-slot Hydration Push Engine sends per-glass alerts!
-            remind_before_mins=[],
-        )
-        new_ids.append(ev.id)
+        for idx, slot in enumerate(plan.slots, start=1):
+            hh, mm = _parse_hhmm(slot.time_local, 8 + idx, 0)
+            starts_local = datetime.combine(d, dt_time(hh, mm), tzinfo=tz)
+            ends_local = starts_local + timedelta(minutes=15)
+            title = (
+                f"💧 {slot.amount_ml} მლ · {slot.label}"
+                if is_ka
+                else f"💧 {slot.amount_ml} ml · {slot.label}"
+            )
+            bulk_items.append(
+                {
+                    "title": title,
+                    "notes": _format_cup_calendar_notes(plan, slot, idx),
+                    "location": "",
+                    "starts_at": starts_local.astimezone(timezone.utc),
+                    "ends_at": ends_local.astimezone(timezone.utc),
+                    "all_day": False,
+                    "source": "agent",
+                    "remind_before_mins": reminders,
+                }
+            )
 
+    new_ids = await db.create_calendar_events_bulk(user_id, bulk_items)
     all_ids = existing_ids + new_ids
     updated = await db.update_hydration_plan_fields(
         user_id,
@@ -258,6 +265,50 @@ async def attach_hydration_window_to_calendar(
         {"events": [e.model_dump(mode="json") for e in all_events], "prefs": cal_prefs.model_dump(mode="json")},
     )
     return updated, len(new_ids)
+
+
+async def sync_hydration_reminders_toggle(user_id: str, enabled: bool) -> HydrationSnapshotResponse:
+    plan = await db.get_hydration_plan(user_id)
+    if not plan:
+        raise ValueError("No hydration plan found")
+    updated = await db.update_hydration_plan_fields(user_id, push_reminders_enabled=enabled)
+    if updated and updated.calendar_event_ids:
+        await db.set_calendar_events_reminders_bulk(
+            user_id,
+            updated.calendar_event_ids,
+            list(HYDRATION_CUP_REMINDERS) if enabled else [],
+        )
+        cal_prefs = await db.get_or_create_calendar_prefs(user_id)
+        all_events = await db.list_calendar_events(user_id)
+        await event_bus.publish(
+            user_id,
+            "calendar.updated",
+            {"events": [e.model_dump(mode="json") for e in all_events], "prefs": cal_prefs.model_dump(mode="json")},
+        )
+    return await _publish_hydration(user_id)
+
+
+async def resync_hydration_calendar(user_id: str, *, lang: str = "en") -> tuple[HydrationPlan, int, str]:
+    """Re-sync an existing hydration plan so every cup hour is in Calendar with 10m-before alerts."""
+    plan = await db.get_hydration_plan(user_id)
+    if not plan:
+        raise ValueError("Create your hydration plan first.")
+    today_d = date.fromisoformat(_today_iso(plan.timezone))
+    updated, created = await attach_hydration_window_to_calendar(
+        user_id,
+        plan,
+        window_start=today_d,
+        window_days=30,
+        replace_existing=True,
+    )
+    await _publish_hydration(user_id)
+    is_ka = lang == "ka" or updated.lang == "ka"
+    reply = (
+        f"📅 კალენდარში სინქრონიზდა {created} ჭიქის საათი ({len(updated.slots)} ჭიქა/დღე · შეხსენება თითოეულამდე 10 წთ ადრე)!"
+        if is_ka
+        else f"📅 Synced {created} individual cup events to Calendar ({len(updated.slots)} cups/day · reminds 10m before each cup)!"
+    )
+    return updated, created, reply
 
 
 # ---------- Generate & Extend Hydration Plan ----------
@@ -502,15 +553,15 @@ async def extend_hydration_plan(
     is_ka = lang == "ka" or updated.lang == "ka"
     if mode == "year":
         reply = (
-            f"🗓️ წყლის გეგმა და შეხსენებები გადართულია მთელ წელზე ({updated.start_date} → {updated.active_until})!"
+            f"🗓️ წყლის გეგმა და შეხსენებები გადართულია მთელ წელზე ({updated.start_date} → {updated.active_until}) — კალენდარში დაემატა ყველა ჭიქის საათი (10წთ ადრე შეხსენებით)!"
             if is_ka
-            else f"🗓️ Hydration schedule & push alerts upgraded to Full Year ({updated.start_date} → {updated.active_until})!"
+            else f"🗓️ Hydration schedule upgraded to Full Year ({updated.start_date} → {updated.active_until}) with every cup synced to Calendar (10m-before alerts)!"
         )
     else:
         reply = (
-            f"📅 წყლის გეგმა გაგრძელდა +1 თვით ({updated.active_until}-მდე) და კალენდარში დაემატა {cal_created} დღე!"
+            f"📅 წყლის გეგმა გაგრძელდა +1 თვით ({updated.active_until}-მდე) და კალენდარში დაემატა {cal_created} ჭიქის შეხსენება!"
             if is_ka
-            else f"📅 Extended your hydration schedule by +1 month (active through {updated.active_until}) and added {cal_created} days to Calendar!"
+            else f"📅 Extended your hydration schedule by +1 month (active through {updated.active_until}) and added {cal_created} cup reminders to Calendar!"
         )
     return updated, cal_created, reply
 
@@ -530,12 +581,15 @@ async def log_water_intake(
     cur = await db.get_hydration_day_log(user_id, target_date, default_target_ml=target_ml)
     completed = list(cur.completed_slot_ids)
     extra = int(cur.extra_ml)
+    toggled_done: bool | None = None
 
     if slot_id:
         if slot_id in completed:
             completed = [x for x in completed if x != slot_id]
+            toggled_done = False
         else:
             completed.append(slot_id)
+            toggled_done = True
 
     if add_ml is not None:
         extra = max(-2000, extra + int(add_ml))
@@ -552,6 +606,24 @@ async def log_water_intake(
         completed_slot_ids=completed,
         extra_ml=extra,
     )
+
+    # Sync cup check-off directly to that cup's Calendar event so already-drunk cups won't nag!
+    if plan and slot_id and toggled_done is not None and plan.calendar_event_ids:
+        slot_obj = next((s for s in plan.slots if s.id == slot_id), None)
+        if slot_obj is not None:
+            try:
+                tz = _safe_tz(plan.timezone)
+                hh, mm = _parse_hhmm(slot_obj.time_local)
+                starts_local = datetime.combine(date.fromisoformat(target_date), dt_time(hh, mm), tzinfo=tz)
+                await db.sync_hydration_cup_event_status(
+                    user_id,
+                    plan.calendar_event_ids,
+                    starts_local.astimezone(timezone.utc),
+                    done=toggled_done,
+                )
+            except Exception:
+                logger.debug("Optional calendar cup sync skipped for %s", slot_id)
+
     return await _publish_hydration(user_id)
 
 
@@ -581,13 +653,11 @@ async def handle_hydration_agent_command(
         return await build_hydration_snapshot(user_id), cal_c, reply
 
     if _PAUSE_RE.search(text):
-        await db.update_hydration_plan_fields(user_id, push_reminders_enabled=False)
-        snap = await _publish_hydration(user_id)
+        snap = await sync_hydration_reminders_toggle(user_id, False)
         return snap, 0, ("🔕 წყლის push შეხსენებები შეჩერებულია." if is_ka else "🔕 Water push reminders paused.")
 
     if _RESUME_RE.search(text):
-        await db.update_hydration_plan_fields(user_id, push_reminders_enabled=True)
-        snap = await _publish_hydration(user_id)
+        snap = await sync_hydration_reminders_toggle(user_id, True)
         return snap, 0, ("🔔 წყლის push შეხსენებები ისევ ჩართულია!" if is_ka else "🔔 Water push reminders resumed!")
 
     # Otherwise ask the user's tier AI model to adjust slots/target or log extra ml!
@@ -683,9 +753,11 @@ async def handle_hydration_agent_command(
 async def run_hydration_reminder_tick() -> None:
     """
     Runs every 20s inside the background scheduler across Fly.io machines.
-    Fires exact per-glass Web Push notifications for every active Hydration Plan
-    within [start_date, active_until] — supports 1 month, extended months, or a full 365-day year
-    with zero calendar spam and Redis HA deduplication!
+    1) For Full-Year plans synced to Calendar, automatically rolls forward the next 30 days
+       of per-cup calendar events whenever <10 days remain in the calendar window.
+    2) For plans NOT attached to Calendar, fires direct 10-min-before & exact-time Web Push
+       alerts with Redis HA deduplication (when Calendar IS attached, the Calendar Scheduler
+       handles the 10-min-before + exact-time alerts so users never receive duplicates!).
     """
     plans = await db.list_active_hydration_plans_all_users()
     if not plans:
@@ -696,10 +768,32 @@ async def run_hydration_reminder_tick() -> None:
         try:
             tz = _safe_tz(plan.timezone)
             now_local = now_utc.astimezone(tz)
-            today_iso = now_local.date().isoformat()
+            today_d = now_local.date()
+            today_iso = today_d.isoformat()
             if not (plan.start_date <= today_iso <= plan.active_until):
                 continue
 
+            # 1) Auto-roll forward Calendar per-cup events once/day for long-horizon (Full Year) plans
+            if plan.calendar_attached:
+                end_bound = date.fromisoformat(plan.active_until)
+                topup_key = f"hyd:caltopup:{plan.id}:{today_iso}"
+                if not await guard_cache.get_json(topup_key):
+                    await guard_cache.set_json(topup_key, {"checked": True}, ttl_seconds=43200)
+                    latest_dt = await db.get_latest_calendar_event_start(user_id, plan.calendar_event_ids)
+                    latest_d = latest_dt.astimezone(tz).date() if latest_dt else (today_d - timedelta(days=1))
+                    if latest_d < end_bound and (latest_d - today_d).days < 10:
+                        next_start = max(today_d, latest_d + timedelta(days=1))
+                        await attach_hydration_window_to_calendar(
+                            user_id,
+                            plan,
+                            window_start=next_start,
+                            window_days=30,
+                            replace_existing=False,
+                        )
+                # Calendar Scheduler already dispatches the 10m-before & exact-time cup alerts!
+                continue
+
+            # 2) Fallback direct push engine when user chose NOT to attach to Calendar
             now_mins = now_local.hour * 60 + now_local.minute
             today_log: HydrationDayLog | None = None
 
@@ -709,45 +803,52 @@ async def run_hydration_reminder_tick() -> None:
                     continue
                 sh, sm = int(parts[0]), int(parts[1])
                 slot_mins = sh * 60 + sm
-                # Trigger within a 10-minute window starting at exact slot time
-                if not (slot_mins <= now_mins <= slot_mins + 10):
-                    continue
+                for offset_m in HYDRATION_CUP_REMINDERS:
+                    trig = slot_mins - offset_m
+                    if not (trig <= now_mins <= trig + 8):
+                        continue
 
-                claim_key = f"hyd:sent:{plan.id}:{today_iso}:{slot.id}"
-                if await guard_cache.get_json(claim_key):
-                    continue
+                    claim_key = f"hyd:sent:{plan.id}:{today_iso}:{slot.id}:{offset_m}"
+                    if await guard_cache.get_json(claim_key):
+                        continue
 
-                # Lazy-load today's log; skip alert if user already checked off this glass!
-                if today_log is None:
-                    today_log = await db.get_hydration_day_log(
-                        user_id, today_iso, default_target_ml=plan.daily_target_ml
+                    if today_log is None:
+                        today_log = await db.get_hydration_day_log(
+                            user_id, today_iso, default_target_ml=plan.daily_target_ml
+                        )
+                    if slot.id in today_log.completed_slot_ids:
+                        await guard_cache.set_json(claim_key, {"done": True}, ttl_seconds=86400)
+                        continue
+
+                    await guard_cache.set_json(claim_key, {"sent": True}, ttl_seconds=86400)
+
+                    is_ka = plan.lang == "ka"
+                    if offset_m > 0:
+                        title = (
+                            f"⏰ {offset_m} წუთში: 💧 {slot.amount_ml} მლ · {slot.label}"
+                            if is_ka
+                            else f"⏰ In {offset_m}m: 💧 {slot.amount_ml} ml · {slot.label}"
+                        )
+                    else:
+                        title = (
+                            f"💧 დალიე {slot.amount_ml} მლ წყალი · {slot.label}"
+                            if is_ka
+                            else f"💧 Drink {slot.amount_ml} ml · {slot.label}"
+                        )
+                    body = (
+                        f"{slot.time_local} · დღეს: {today_log.total_ml:,} / {plan.daily_target_ml:,} მლ ({plan.daily_target_liters:.2f} ლ)"
+                        + (f" · {slot.tip}" if slot.tip else "")
+                        if is_ka
+                        else f"{slot.time_local} · Today: {today_log.total_ml:,} / {plan.daily_target_ml:,} ml ({plan.daily_target_liters:.2f} L)"
+                        + (f" · {slot.tip}" if slot.tip else "")
                     )
-                if slot.id in today_log.completed_slot_ids:
-                    await guard_cache.set_json(claim_key, {"done": True}, ttl_seconds=86400)
-                    continue
-
-                await guard_cache.set_json(claim_key, {"sent": True}, ttl_seconds=86400)
-
-                is_ka = plan.lang == "ka"
-                title = (
-                    f"💧 დალიე {slot.amount_ml} მლ წყალი · {slot.label}"
-                    if is_ka
-                    else f"💧 Drink {slot.amount_ml} ml · {slot.label}"
-                )
-                body = (
-                    f"{slot.time_local} · დღეს: {today_log.total_ml:,} / {plan.daily_target_ml:,} მლ ({plan.daily_target_liters:.2f} ლ)"
-                    + (f" · {slot.tip}" if slot.tip else "")
-                    if is_ka
-                    else f"{slot.time_local} · Today: {today_log.total_ml:,} / {plan.daily_target_ml:,} ml ({plan.daily_target_liters:.2f} L)"
-                    + (f" · {slot.tip}" if slot.tip else "")
-                )
-                await push_service.send_to_user(
-                    user_id,
-                    title=title,
-                    body=body[:180],
-                    url="/",
-                    tag=f"hyd-{today_iso}-{slot.id}",
-                    emit_sse=True,
-                )
+                    await push_service.send_to_user(
+                        user_id,
+                        title=title,
+                        body=body[:180],
+                        url="/",
+                        tag=f"hyd-{today_iso}-{slot.id}-{offset_m}",
+                        emit_sse=True,
+                    )
         except Exception:
             logger.exception("Hydration reminder tick error for plan %s", plan.id)

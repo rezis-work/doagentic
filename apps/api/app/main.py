@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 import psycopg
+from psycopg_pool import PoolTimeout
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -83,6 +84,8 @@ from app.hydration.coach import (
     generate_hydration_plan,
     handle_hydration_agent_command,
     log_water_intake,
+    resync_hydration_calendar,
+    sync_hydration_reminders_toggle,
 )
 from app.movies.concierge import (
     add_favorite_movie,
@@ -291,9 +294,11 @@ async def get_current_user(request: Request) -> UserProfile:
     token_hash = hash_session_token(raw)
     try:
         row = await db.get_session_record(token_hash)
-    except (psycopg.OperationalError, psycopg.InterfaceError):
-        logger.warning("Transient DB socket drop in get_current_user; refreshing pool and retrying once")
-        if db.pool is not None:
+    except (psycopg.OperationalError, psycopg.InterfaceError, PoolTimeout) as exc:
+        logger.warning("Transient DB error in get_current_user (%s); recovering pool and retrying once", type(exc).__name__)
+        if isinstance(exc, PoolTimeout):
+            await db.recover_pool()
+        elif db.pool is not None:
             await db.pool.check()
         row = await db.get_session_record(token_hash)
     if not row:
@@ -458,13 +463,16 @@ app.add_middleware(
 
 @app.exception_handler(psycopg.OperationalError)
 @app.exception_handler(psycopg.InterfaceError)
+@app.exception_handler(PoolTimeout)
 async def _handle_transient_db_error(request: Request, exc: Exception) -> JSONResponse:
-    logger.warning("Transient Postgres connection drop on %s %s: %s", request.method, request.url.path, exc)
-    if db.pool is not None:
-        try:
+    logger.warning("Transient Postgres error on %s %s (%s): %s", request.method, request.url.path, type(exc).__name__, exc)
+    try:
+        if isinstance(exc, PoolTimeout):
+            await db.recover_pool()
+        elif db.pool is not None:
             await db.pool.check()
-        except Exception:
-            pass
+    except Exception:
+        pass
     return JSONResponse(
         status_code=503,
         headers={"Retry-After": "1"},
@@ -4790,16 +4798,36 @@ async def hydration_agent_command_endpoint(
     )
 
 
+@app.post("/api/hydration/sync-calendar", response_model=HydrationActionResponse)
+async def sync_hydration_calendar_endpoint(
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> HydrationActionResponse:
+    lang = _req_lang(request)
+    try:
+        plan, cal_count, reply = await resync_hydration_calendar(user.id, lang=lang)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    snap = await build_hydration_snapshot(user.id)
+    return HydrationActionResponse(
+        plan=plan,
+        today_log=snap.today_log,
+        recent_logs=snap.recent_logs,
+        streak_days=snap.streak_days,
+        calendar_events_created=cal_count,
+        agent_reply=reply,
+    )
+
+
 @app.patch("/api/hydration/reminders", response_model=HydrationSnapshotResponse)
 async def toggle_hydration_reminders_endpoint(
     enabled: bool = True,
     user: UserProfile = Depends(get_current_user),
 ) -> HydrationSnapshotResponse:
-    plan = await db.get_hydration_plan(user.id)
-    if not plan:
+    try:
+        return await sync_hydration_reminders_toggle(user.id, enabled)
+    except ValueError:
         raise HTTPException(status_code=404, detail="No hydration plan found")
-    await db.update_hydration_plan_fields(user.id, push_reminders_enabled=enabled)
-    return await build_hydration_snapshot(user.id)
 
 
 @app.delete("/api/hydration/plan")
