@@ -86,8 +86,9 @@ async def analyze_snap_image(
     lang: str = "en",
     now_iso: str = "",
     tz_name: str = "Asia/Tbilisi",
+    model: str | None = None,
 ) -> SnapAnalysis:
-    """Use GPT-4o Vision to turn any real-world photo into a Note, Calendar Event, or Living Mission."""
+    """Use Vision (tier-routed GPT-6 Luna/Terra/Sol/Astra) to turn any photo into a Note, Calendar Event, or Living Mission."""
     settings = get_settings()
     if not settings.openai_api_key:
         raise RuntimeError("OpenAI API key not configured.")
@@ -138,7 +139,7 @@ async def analyze_snap_image(
             },
         ],
         response_format=_SnapVisionSchema,
-        **openai_parse_kwargs(max_tokens=1800, temperature=0.2, reasoning_effort="low"),
+        **openai_parse_kwargs(model=model, max_tokens=1800, temperature=0.2, reasoning_effort="low"),
     )
     parsed = resp.choices[0].message.parsed
     usage = resp.usage

@@ -326,6 +326,7 @@ async def generate_diet_plan(
     )
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
+    target_model = await db.get_user_model_for_task(user_id, "bulk")
     per_day_budget = 2600 if effective_lang == "ka" else 1700
 
     # For 4-7 day plans, fan out into 2-3 parallel chunks so even a 7-day Georgian plan finishes in ~20-25s!
@@ -358,6 +359,7 @@ async def generate_diet_plan(
                     ],
                     response_format=_DietPlanDraft,
                     **openai_parse_kwargs(
+                        model=target_model,
                         max_tokens=min(22000, budget + attempt * 4000),
                         temperature=0.35,
                         reasoning_effort="none",
@@ -393,6 +395,7 @@ async def generate_diet_plan(
                     ],
                     response_format=_DietDaysChunkDraft,
                     **openai_parse_kwargs(
+                        model=target_model,
                         max_tokens=min(20000, budget + attempt * 4000),
                         temperature=0.4,
                         reasoning_effort="none",
@@ -439,7 +442,7 @@ async def generate_diet_plan(
         next_wallet = await db.record_token_usage(
             user_id,
             None,
-            "diet_plan_generate",
+            f"diet_plan [{target_model}]",
             total_prompt_tok,
             total_comp_tok,
         )

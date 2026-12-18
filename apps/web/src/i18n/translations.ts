@@ -189,6 +189,8 @@ export const translations = {
     remove_saved_card_confirm: 'Confirm Remove',
     active_membership_until: 'Active membership until',
     no_saved_card_hint: 'Save your card on your first BOG payment for 1-click refills & auto-renewal.',
+    active_ai_engine: 'Active AI Engine',
+    upgrade_model_hint: 'Free runs GPT-6 Luna · Upgrade to unlock Terra, Sol & flagship GPT-6.3 Astra',
 
     // Identity Menu
     private_session: 'Private Agent Session',
@@ -693,6 +695,8 @@ export const translations = {
     remove_saved_card_confirm: 'დაადასტურე წაშლა',
     active_membership_until: 'აქტიური გამოწერა:',
     no_saved_card_hint: 'პირველ BOG გადახდაზე შეინახე ბარათი 1-დაჭერით შევსებისა და ავტო-განახლებისთვის.',
+    active_ai_engine: 'აქტიური AI ძრავა',
+    upgrade_model_hint: 'უფასო მუშაობს GPT-6 Luna-ზე · განახლებით იხსნება Terra, Sol და ფლაგმანი GPT-6.3 Astra',
 
     // Identity Menu
     private_session: 'პირადი აგენტის სესია',

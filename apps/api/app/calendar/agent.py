@@ -310,12 +310,13 @@ Rules:
 6. {lang_rule}
 """
 
-    llm = make_chat_llm(temperature=0.1, reasoning_effort="low").with_structured_output(
+    cal_model = await db.get_user_model_for_task(user_id, "bulk")
+    llm = make_chat_llm(model=cal_model, temperature=0.1, reasoning_effort="low").with_structured_output(
         CalendarAgentPlan
     )
     cb = UsageMetadataCallbackHandler()
     plan: CalendarAgentPlan = await llm.ainvoke(prompt, config={"callbacks": [cb]})
-    await _meter_tokens(user_id, None, "calendar_agent", cb)
+    await _meter_tokens(user_id, None, f"calendar_agent [{cal_model}]", cb)
 
     prefs_updated = False
     if plan.prefs_patch is not None:

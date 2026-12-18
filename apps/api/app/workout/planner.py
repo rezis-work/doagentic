@@ -275,6 +275,7 @@ async def generate_workout_plan(
     )
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
+    target_model = await db.get_user_model_for_task(user_id, "bulk")
     per_day_budget = 2400 if effective_lang == "ka" else 1600
     base_max_tokens = min(22000, max(6000, total_schedule_days * per_day_budget))
 
@@ -297,6 +298,7 @@ async def generate_workout_plan(
                 ],
                 response_format=_WorkoutPlanDraft,
                 **openai_parse_kwargs(
+                    model=target_model,
                     max_tokens=min(26000, base_max_tokens + attempt * 5000),
                     temperature=0.3,
                     reasoning_effort="none",
@@ -317,7 +319,7 @@ async def generate_workout_plan(
         next_wallet = await db.record_token_usage(
             user_id,
             None,
-            "workout_plan_generate",
+            f"workout_plan [{target_model}]",
             total_prompt_tok,
             total_comp_tok,
         )
@@ -655,6 +657,7 @@ async def coach_adjust_workout(
     )
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
+    coach_model = await db.get_user_model_for_task(user_id, "primary")
     resp = await client.beta.chat.completions.parse(
         messages=[
             {
@@ -680,7 +683,7 @@ async def coach_adjust_workout(
             },
         ],
         response_format=_CoachSwapDraft,
-        **openai_parse_kwargs(max_tokens=1600, temperature=0.2, reasoning_effort="low"),
+        **openai_parse_kwargs(model=coach_model, max_tokens=1600, temperature=0.2, reasoning_effort="low"),
     )
     parsed = resp.choices[0].message.parsed
     usage = resp.usage
@@ -688,7 +691,7 @@ async def coach_adjust_workout(
         next_wallet = await db.record_token_usage(
             user_id,
             None,
-            "workout_live_coach",
+            f"workout_coach [{coach_model}]",
             int(usage.prompt_tokens or 0),
             int(usage.completion_tokens or 0),
         )
@@ -832,6 +835,7 @@ async def analyze_gym_equipment_snap(
         else "Write `agent_reply` and `machine_guide_markdown` in crisp, clear English."
     )
 
+    vision_model = await db.get_user_model_for_task(user_id, "primary")
     client = AsyncOpenAI(api_key=settings.openai_api_key)
     resp = await client.beta.chat.completions.parse(
         messages=[
@@ -858,7 +862,7 @@ async def analyze_gym_equipment_snap(
             },
         ],
         response_format=_EquipmentVisionDraft,
-        **openai_parse_kwargs(max_tokens=2000, temperature=0.2, reasoning_effort="low"),
+        **openai_parse_kwargs(model=vision_model, max_tokens=2000, temperature=0.2, reasoning_effort="low"),
     )
     parsed = resp.choices[0].message.parsed
     usage = resp.usage
@@ -866,7 +870,7 @@ async def analyze_gym_equipment_snap(
         next_wallet = await db.record_token_usage(
             user_id,
             None,
-            "workout_vision_snap",
+            f"workout_vision [{vision_model}]",
             int(usage.prompt_tokens or 0),
             int(usage.completion_tokens or 0),
         )

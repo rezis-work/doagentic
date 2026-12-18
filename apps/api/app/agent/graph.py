@@ -167,8 +167,8 @@ def _t(lang: Literal["en", "ka"], en: str, ka: str) -> str:
     return ka if lang == "ka" else en
 
 
-def _get_llm(temperature: float = 0.3) -> ChatOpenAI:
-    return make_chat_llm(temperature=temperature, reasoning_effort="low")
+def _get_llm(temperature: float = 0.3, model: str | None = None) -> ChatOpenAI:
+    return make_chat_llm(model=model, temperature=temperature, reasoning_effort="low")
 
 
 async def _invoke_metered(
@@ -634,11 +634,12 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
             + ("\n".join(state.get("research_notes", [])) or "(No external research needed)")
         )
 
-        llm = _get_llm(temperature=0.35)
+        model_id = await db.get_user_model_for_task(user_id, "primary")
+        llm = _get_llm(temperature=0.35, model=model_id)
         card_obj = await _invoke_metered(
             user_id,
             goal_id,
-            f"compose_{card_type}_card",
+            f"compose_{card_type}_card [{model_id}]",
             llm.with_structured_output(target_schema, method="function_calling"),
             [
                 SystemMessage(
@@ -825,11 +826,12 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
         await _publish_goal(user_id, goal_id)
 
         # 1. Plan search & decide whether this step needs a ChoiceCard or direct completion
-        llm = _get_llm(temperature=0.25)
+        model_id = await db.get_user_model_for_task(user_id, "primary")
+        llm = _get_llm(temperature=0.25, model=model_id)
         exec_plan: MissionStepExecutionPlan = await _invoke_metered(
             user_id,
             goal_id,
-            f"mission_plan:{step.id}",
+            f"mission_plan:{step.id} [{model_id}]",
             llm.with_structured_output(MissionStepExecutionPlan, method="function_calling"),
             [
                 SystemMessage(
@@ -1220,11 +1222,12 @@ def build_agent_graph(checkpointer: AsyncPostgresSaver, storage: StorageService)
             "info",
         )
 
-        llm = _get_llm(temperature=0.25)
+        model_id = await db.get_user_model_for_task(user_id, "primary")
+        llm = _get_llm(temperature=0.25, model=model_id)
         artifact: FinalArtifact = await _invoke_metered(
             user_id,
             goal_id,
-            "finalize_dossier",
+            f"finalize_dossier [{model_id}]",
             llm.with_structured_output(FinalArtifact, method="function_calling"),
             [
                 SystemMessage(
@@ -1384,11 +1387,12 @@ async def synthesize_mission_dossier(
     for s in mission.steps:
         existing_actions.extend(s.actions)
 
-    llm = _get_llm(temperature=0.25)
+    model_id = await db.get_user_model_for_task(user_id, "primary")
+    llm = _get_llm(temperature=0.25, model=model_id)
     artifact: FinalArtifact = await _invoke_metered(
         user_id,
         goal.id,
-        "synthesize_mission",
+        f"synthesize_mission [{model_id}]",
         llm.with_structured_output(FinalArtifact, method="function_calling"),
         [
             SystemMessage(

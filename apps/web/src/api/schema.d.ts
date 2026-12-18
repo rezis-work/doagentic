@@ -1729,6 +1729,16 @@ export interface components {
             name: string;
             /** Plan Tier */
             plan_tier: string;
+            /**
+             * Model Id
+             * @default gpt-6-luna
+             */
+            model_id: string;
+            /**
+             * Model Label
+             * @default ⚡ GPT-6 Luna
+             */
+            model_label: string;
             /** Tokens */
             tokens: number;
             /** Amount Gel */
@@ -3555,6 +3565,21 @@ export interface components {
         TokenWallet: {
             /** Plan Tier */
             plan_tier: string;
+            /**
+             * Active Model
+             * @default gpt-6-luna
+             */
+            active_model: string;
+            /**
+             * Active Model Label
+             * @default ⚡ GPT-6 Luna
+             */
+            active_model_label: string;
+            /**
+             * Bulk Model
+             * @default gpt-6-luna
+             */
+            bulk_model: string;
             /** Tokens Limit */
             tokens_limit: number;
             /** Tokens Used */

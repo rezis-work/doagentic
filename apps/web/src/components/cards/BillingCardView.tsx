@@ -309,6 +309,22 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
                         )}
                       </div>
 
+                      {pack.model_label && (
+                        <div className="mt-2">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                              pack.model_id?.includes('astra')
+                                ? 'border-violet-400/40 bg-violet-400/15 text-violet-200'
+                                : pack.model_id?.includes('sol')
+                                  ? 'border-amber-300/40 bg-amber-300/15 text-amber-200'
+                                  : 'border-sky-400/35 bg-sky-400/12 text-sky-200'
+                            }`}
+                          >
+                            {pack.model_label}
+                          </span>
+                        </div>
+                      )}
+
                       <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
                         <span className="font-mono text-xl font-semibold text-[#F4F2EC]">
                           {pack.amount_gel.toFixed(0)} ₾

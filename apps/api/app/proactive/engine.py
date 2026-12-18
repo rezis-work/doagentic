@@ -191,6 +191,7 @@ async def generate_morning_briefing(
             else "Write EVERYTHING in crisp, warm, natural English."
         )
         try:
+            brief_model = await db.get_user_model_for_task(user_id, "primary")
             client = AsyncOpenAI(api_key=settings.openai_api_key)
             resp = await client.beta.chat.completions.parse(
                 messages=[
@@ -207,7 +208,7 @@ async def generate_morning_briefing(
                     {"role": "user", "content": context_blob},
                 ],
                 response_format=_BriefingDraft,
-                **openai_parse_kwargs(max_tokens=1200, temperature=0.35, reasoning_effort="low"),
+                **openai_parse_kwargs(model=brief_model, max_tokens=1200, temperature=0.35, reasoning_effort="low"),
             )
             parsed = resp.choices[0].message.parsed
             if parsed:
@@ -221,7 +222,7 @@ async def generate_morning_briefing(
                 next_wallet = await db.record_token_usage(
                     user_id,
                     None,
-                    "morning_briefing",
+                    f"morning_briefing [{brief_model}]",
                     int(usage.prompt_tokens or 0),
                     int(usage.completion_tokens or 0),
                 )

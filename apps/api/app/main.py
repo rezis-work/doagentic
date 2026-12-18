@@ -3400,6 +3400,7 @@ async def snap_to_agent(
     prefs = await db.get_or_create_calendar_prefs(user.id)
     tz_str = timezone_name.strip() or prefs.timezone or "Asia/Tbilisi"
 
+    snap_model = await db.get_user_model_for_task(user.id, "primary")
     analysis = await analyze_snap_image(
         img_bytes,
         mime_type=file.content_type or "image/jpeg",
@@ -3408,13 +3409,14 @@ async def snap_to_agent(
         lang=req_lang,
         now_iso=datetime.now(timezone.utc).isoformat(),
         tz_name=tz_str,
+        model=snap_model,
     )
 
     if analysis.prompt_tokens + analysis.completion_tokens > 0:
         next_wallet = await db.record_token_usage(
             user.id,
             None,
-            "vision_snap",
+            f"vision_snap [{snap_model}]",
             analysis.prompt_tokens,
             analysis.completion_tokens,
         )

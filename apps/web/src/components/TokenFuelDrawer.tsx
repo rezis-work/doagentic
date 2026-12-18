@@ -115,6 +115,31 @@ export function TokenFuelDrawer({
                     </span>
                   </div>
 
+                  {/* Active AI Model Engine Badge */}
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#10131B] px-3 py-2">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                      {t('active_ai_engine')}
+                    </span>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                        wallet.active_model?.includes('astra')
+                          ? 'border-violet-400/40 bg-violet-400/15 text-violet-200'
+                          : wallet.active_model?.includes('sol')
+                            ? 'border-amber-300/40 bg-amber-300/15 text-amber-200'
+                            : wallet.active_model?.includes('terra')
+                              ? 'border-sky-400/35 bg-sky-400/15 text-sky-200'
+                              : 'border-emerald-400/30 bg-emerald-400/12 text-emerald-200'
+                      }`}
+                    >
+                      {wallet.active_model_label || '⚡ GPT-6 Luna'}
+                    </span>
+                  </div>
+                  {wallet.plan_tier === 'free' && (
+                    <p className="mt-1.5 text-[10px] leading-relaxed text-zinc-500">
+                      {t('upgrade_model_hint')}
+                    </p>
+                  )}
+
                   {wallet.subscription_status === 'active' && wallet.subscription_expires_at && (
                     <p className="mt-2 font-mono text-[10px] text-emerald-300">
                       ✓ {t('active_membership_until')}{' '}

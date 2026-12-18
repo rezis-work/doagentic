@@ -126,6 +126,8 @@ class BillingPackOption(BaseModel):
     id: str
     name: str
     plan_tier: str
+    model_id: str = "gpt-6-luna"
+    model_label: str = "⚡ GPT-6 Luna"
     tokens: int
     amount_gel: float
     currency: str = "GEL"
@@ -313,6 +315,9 @@ class PaymentOrderSummary(BaseModel):
 
 class TokenWallet(BaseModel):
     plan_tier: str
+    active_model: str = "gpt-6-luna"
+    active_model_label: str = "⚡ GPT-6 Luna"
+    bulk_model: str = "gpt-6-luna"
     tokens_limit: int
     tokens_used: int
     tokens_remaining: int

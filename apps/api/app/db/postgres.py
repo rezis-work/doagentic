@@ -10,6 +10,7 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import TypeAdapter
 
 from app.config import get_settings
+from app.llm import ModelTask, resolve_model_for_tier, resolve_tier_spec
 from app.schemas.models import (
     ActivityEvent,
     AttachmentMeta,
@@ -1263,8 +1264,12 @@ class Database:
 
         remaining = max(0, tokens_limit - tokens_used)
         pct_used = round(min(100.0, (tokens_used / max(1, tokens_limit)) * 100.0), 1)
+        tier_spec = resolve_tier_spec(plan_tier, sub_status)
         return TokenWallet(
             plan_tier=plan_tier,
+            active_model=tier_spec.primary_model,
+            active_model_label=f"{tier_spec.badge_emoji} {tier_spec.label}",
+            bulk_model=tier_spec.bulk_model,
             tokens_limit=tokens_limit,
             tokens_used=tokens_used,
             tokens_remaining=remaining,
@@ -1291,6 +1296,24 @@ class Database:
                 for r in orows
             ],
         )
+
+    async def get_user_model_for_task(self, user_id: str, task: ModelTask = "primary") -> str:
+        """Resolve the exact OpenAI model for this user's active plan tier & task type."""
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT plan_tier, subscription_status, subscription_expires_at FROM users WHERE id = %s;",
+                (user_id,),
+            )
+            row = await cur.fetchone()
+        if not row:
+            return resolve_model_for_tier("free", "none", task=task)
+        plan_tier = str(row.get("plan_tier") or "free")
+        sub_status = str(row.get("subscription_status") or "none")
+        sub_exp = row.get("subscription_expires_at")
+        if sub_exp and sub_exp < datetime.now(timezone.utc):
+            sub_status = "expired"
+        return resolve_model_for_tier(plan_tier, sub_status, task=task)
 
     async def get_user_bog_billing_record(self, user_id: str) -> dict[str, Any] | None:
         assert self.pool is not None

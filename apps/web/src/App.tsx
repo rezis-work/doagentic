@@ -771,8 +771,8 @@ function AuthenticatedApp() {
                 <span className="hidden font-mono text-[10px] text-zinc-400 sm:inline">
                   {formatFuel(wallet.tokens_limit)}
                 </span>
-                <span className="hidden rounded-full bg-black/25 px-1.5 py-0.5 font-mono text-[9px] uppercase md:inline">
-                  {wallet.plan_tier}
+                <span className="hidden rounded-full bg-black/25 px-1.5 py-0.5 font-mono text-[9px] md:inline">
+                  {wallet.active_model_label || wallet.plan_tier}
                 </span>
               </button>
             )}
