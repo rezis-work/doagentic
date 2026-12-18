@@ -26,7 +26,10 @@ from app.schemas.models import (
 logger = logging.getLogger("do-agentic.hydration")
 
 _GEORGIAN_RE = re.compile(r"[\u10A0-\u10FF]")
-_YEAR_HINT_RE = re.compile(r"(whole\s+year|full\s+year|1\s+year|one\s+year|365|12\s+months?|მთელი\s*წელ|ერთი\s*წელ|1\s*წელ|წლიურ)", re.I)
+_YEAR_HINT_RE = re.compile(
+    r"(whole\s+year|full\s+year|1\s+year|one\s+year|all\s+year|365|12\s+months?|მთელ\w*\s*წე?ლ|ერთ\w*\s*წე?ლ|1\s*წე?ლ|წლიურ|მთელი\s*წლ)",
+    re.I,
+)
 _EXTEND_MONTH_RE = re.compile(r"(extend|next\s+month|another\s+month|\+1\s*month|გააგრძელ|შემდეგ\s*თვ|კიდევ\s*ერთი\s*თვ)", re.I)
 _PAUSE_RE = re.compile(r"(pause|mute|stop|disable|turn\s+off|გამორთ|შეაჩერ|გააჩერ).*(remind|alert|push|notif|water|შეხსენ|წყალ)", re.I)
 _RESUME_RE = re.compile(r"(resume|unmute|enable|turn\s+on|start|ჩართ|განაახლ).*(remind|alert|push|notif|water|შეხსენ|წყალ)", re.I)
