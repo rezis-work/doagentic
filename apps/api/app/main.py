@@ -184,6 +184,8 @@ from app.storage.tigris import StorageService
 
 logger = logging.getLogger("do-agentic")
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("primp").setLevel(logging.WARNING)
+logging.getLogger("ddgs").setLevel(logging.WARNING)
 
 storage = StorageService()
 agent_graph: Any = None
@@ -3939,16 +3941,29 @@ async def create_diet_plan_endpoint(
         raise HTTPException(status_code=402, detail="Out of token fuel — refill to generate a diet plan.")
 
     lang = _req_lang(request, payload.lang, payload.prompt)
-    plan, created_events = await generate_diet_plan(
-        user.id,
-        prompt=payload.prompt,
-        days_count=payload.days_count,
-        daily_calories=payload.daily_calories,
-        start_date_str=payload.start_date,
-        attach_to_calendar=payload.attach_to_calendar,
-        timezone_name=payload.timezone,
-        lang=lang,
-    )
+    try:
+        plan, created_events = await generate_diet_plan(
+            user.id,
+            prompt=payload.prompt,
+            days_count=payload.days_count,
+            daily_calories=payload.daily_calories,
+            start_date_str=payload.start_date,
+            attach_to_calendar=payload.attach_to_calendar,
+            timezone_name=payload.timezone,
+            lang=lang,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Diet plan generation failed for user %s", user.id)
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"დიეტის გეგმის შექმნა ვერ მოხერხდა ({str(exc)[:120]}). სცადე კიდევ ერთხელ."
+                if lang == "ka"
+                else f"Could not generate diet plan ({str(exc)[:120]}). Please try again."
+            ),
+        )
     reply = (
         f"შეიქმნა „{plan.title}“ ({plan.days_count} დღე) და კალენდარში დაემატა {created_events} კვების შეხსენება რეცეპტებით და YouTube ბმულებით!"
         if plan.lang == "ka" and created_events > 0
@@ -4104,17 +4119,30 @@ async def create_workout_plan_endpoint(
         raise HTTPException(status_code=402, detail="Out of token fuel — refill to build a workout plan.")
 
     lang = _req_lang(request, payload.lang, payload.prompt)
-    plan, created_events = await generate_workout_plan(
-        user.id,
-        prompt=payload.prompt,
-        days_count=payload.days_count,
-        preferred_time=payload.preferred_time,
-        start_date_str=payload.start_date,
-        attach_to_calendar=payload.attach_to_calendar,
-        linked_diet_plan_id=payload.linked_diet_plan_id,
-        timezone_name=payload.timezone,
-        lang=lang,
-    )
+    try:
+        plan, created_events = await generate_workout_plan(
+            user.id,
+            prompt=payload.prompt,
+            days_count=payload.days_count,
+            preferred_time=payload.preferred_time,
+            start_date_str=payload.start_date,
+            attach_to_calendar=payload.attach_to_calendar,
+            linked_diet_plan_id=payload.linked_diet_plan_id,
+            timezone_name=payload.timezone,
+            lang=lang,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Workout plan generation failed for user %s", user.id)
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"ვარჯიშის გეგმის შექმნა ვერ მოხერხდა ({str(exc)[:120]}). სცადე კიდევ ერთხელ."
+                if lang == "ka"
+                else f"Could not generate workout plan ({str(exc)[:120]}). Please try again."
+            ),
+        )
     reply = (
         f"შეიქმნა „{plan.title}“ ({plan.days_per_week} სავარჯიშო დღე) და კალენდარში დაემატა {created_events} ვარჯიში YouTube ფორმის ვიდეოებით!"
         if plan.lang == "ka" and created_events > 0

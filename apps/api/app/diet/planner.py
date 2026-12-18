@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -8,11 +9,10 @@ from typing import Literal
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
-from ddgs import DDGS
+import httpx
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
-from app.agent.tools import web_search
 from app.config import get_settings
 from app.db.postgres import db
 from app.events.bus import event_bus
@@ -34,6 +34,19 @@ _YT_WATCH_RE = re.compile(
     re.I,
 )
 
+_YT_RENDERER_RE = re.compile(
+    r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})".*?"title":\{"runs":\[\{"text":"((?:\\.|[^"\\])+)"',
+    re.S,
+)
+_YT_VID_FALLBACK_RE = re.compile(r'"videoId":"([A-Za-z0-9_-]{11})"')
+_YT_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
 SLOT_EMOJI: dict[str, str] = {
     "breakfast": "🍳",
     "morning_snack": "🍎",
@@ -48,11 +61,11 @@ class _DietMealDraft(BaseModel):
     slot: DietMealSlot = "lunch"
     time_local: str = Field(description="24-hour local meal time HH:MM, e.g. 08:30, 13:00, 19:30")
     name: str = Field(description="Appetizing, specific dish name in the user's language")
-    calories: int = Field(ge=50, le=2500)
-    protein_g: int = Field(ge=0, le=200)
-    carbs_g: int = Field(ge=0, le=300)
-    fat_g: int = Field(ge=0, le=150)
-    prep_mins: int = Field(ge=2, le=180)
+    calories: int = Field(ge=0, le=5000)
+    protein_g: int = Field(ge=0, le=300)
+    carbs_g: int = Field(ge=0, le=500)
+    fat_g: int = Field(ge=0, le=300)
+    prep_mins: int = Field(ge=0, le=360)
     ingredients: list[str] = Field(
         description="4-10 concrete ingredients with exact measurements (grams, cups, tbsp, pieces)"
     )
@@ -86,10 +99,10 @@ class _DietPlanDraft(BaseModel):
     title: str = Field(description="Crisp, motivating diet plan title (4-8 words)")
     summary: str = Field(description="2-sentence overview of the plan's nutrition strategy")
     goal_type: DietGoalType = "balanced"
-    daily_calories_target: int = Field(ge=900, le=6000)
-    daily_protein_g: int = Field(ge=30, le=350)
-    daily_carbs_g: int = Field(ge=15, le=600)
-    daily_fat_g: int = Field(ge=20, le=250)
+    daily_calories_target: int = Field(ge=400, le=8000)
+    daily_protein_g: int = Field(ge=0, le=500)
+    daily_carbs_g: int = Field(ge=0, le=900)
+    daily_fat_g: int = Field(ge=0, le=400)
     hydration_tip: str = Field(description="1 practical daily hydration & timing tip")
     days: list[_DietDayDraft]
     grocery_list: list[_DietGroceryDraft] = Field(
@@ -121,31 +134,18 @@ def _infer_days_count(prompt: str, explicit_days: int | None) -> int:
     return 3
 
 
-def _ddgs_youtube_sync(query: str) -> tuple[str, str] | None:
-    try:
-        vids = DDGS().videos(query, max_results=6)
-        for item in vids or []:
-            href = str(item.get("content") or item.get("embed_url") or "")
-            m = _YT_WATCH_RE.search(href)
-            if m:
-                title = str(item.get("title") or "").strip()
-                return m.group(0), title[:110]
-    except Exception:
-        pass
-    return None
-
-
 async def _find_youtube_video(
     meal_name: str,
     youtube_query: str,
     sem: asyncio.Semaphore,
     *,
     default_suffix: str | None = "recipe",
+    http_client: httpx.AsyncClient | None = None,
 ) -> tuple[str, str]:
     """
-    Search live video index (DDGS videos -> web_search) for a real direct YouTube
-    watch link (`youtube.com/watch?v=...`).
-    NEVER fabricates a video ID — falls back to a clean YouTube search URL if none found.
+    Fast direct YouTube search (`youtube.com/results`) with strict 3.5s timeout to resolve
+    real direct `youtube.com/watch?v=...` links without triggering DDGS/Brave 429 storms.
+    NEVER fabricates a video ID — falls back to a clean YouTube search URL if unavailable.
     """
     q_clean = (youtube_query or meal_name).strip()
     if default_suffix and default_suffix.lower() not in q_clean.lower():
@@ -155,28 +155,74 @@ async def _find_youtube_video(
 
     async with sem:
         try:
-            direct = await asyncio.to_thread(_ddgs_youtube_sync, q_clean)
-            if direct:
-                return direct[0], (direct[1] or fallback_title)
-        except Exception:
-            pass
-
-        try:
-            results, _provider = await web_search(
-                f"{q_clean} youtube",
-                max_results=5,
-            )
-            for item in results:
-                url = str(item.get("url") or "")
-                m = _YT_WATCH_RE.search(url)
+            if http_client is not None:
+                res = await http_client.get(fallback_url, timeout=3.5)
+            else:
+                async with httpx.AsyncClient(timeout=3.5, headers=_YT_HEADERS, follow_redirects=True) as client:
+                    res = await client.get(fallback_url)
+            if res.status_code == 200 and res.text:
+                m = _YT_RENDERER_RE.search(res.text)
                 if m:
-                    clean_yt = m.group(0)
-                    title = str(item.get("title") or "").replace(" - YouTube", "").strip()
-                    return clean_yt, (title[:110] or fallback_title)
+                    vid_id = m.group(1)
+                    try:
+                        title = json.loads(f'"{m.group(2)}"').strip()[:110]
+                    except Exception:
+                        title = fallback_title
+                    return f"https://www.youtube.com/watch?v={vid_id}", (title or fallback_title)
+                m2 = _YT_VID_FALLBACK_RE.search(res.text)
+                if m2:
+                    return f"https://www.youtube.com/watch?v={m2.group(1)}", fallback_title
         except Exception:
-            logger.debug("YouTube search failed for %s; using search fallback", q_clean)
+            logger.debug("Direct YouTube lookup fallback for %s", q_clean)
 
     return fallback_url, fallback_title
+
+
+async def resolve_youtube_batch(
+    unique_queries: dict[str, tuple[str, str]],
+    *,
+    default_suffix: str | None = "recipe",
+    max_total_secs: float = 6.5,
+) -> dict[str, tuple[str, str]]:
+    """
+    Resolve a batch of unique YouTube links concurrently over one pooled httpx client
+    with a hard wall-clock budget so diet/workout generation stays fast even for 7-day plans.
+    """
+    yt_map: dict[str, tuple[str, str]] = {}
+    for k, (_name, q) in unique_queries.items():
+        q_clean = (q or _name).strip()
+        if default_suffix and default_suffix.lower() not in q_clean.lower():
+            q_clean = f"{q_clean} {default_suffix}"
+        yt_map[k] = (
+            f"https://www.youtube.com/results?search_query={quote_plus(q_clean)}",
+            f"YouTube: {q_clean}",
+        )
+
+    if not unique_queries:
+        return yt_map
+
+    sem = asyncio.Semaphore(10)
+    async with httpx.AsyncClient(timeout=3.5, headers=_YT_HEADERS, follow_redirects=True) as client:
+        async def _resolve_one(key: str, name: str, query: str) -> None:
+            yt_map[key] = await _find_youtube_video(
+                name,
+                query,
+                sem,
+                default_suffix=default_suffix,
+                http_client=client,
+            )
+
+        tasks = [
+            asyncio.create_task(_resolve_one(k, pair[0], pair[1]))
+            for k, pair in unique_queries.items()
+        ]
+        done, pending = await asyncio.wait(tasks, timeout=max_total_secs)
+        for p in pending:
+            p.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    return yt_map
 
 
 def _format_meal_calendar_notes(meal: DietMeal, day_theme: str, lang: str) -> str:
@@ -274,35 +320,58 @@ async def generate_diet_plan(
     )
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
-    resp = await client.beta.chat.completions.parse(
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"USER DIET REQUEST:\n{prompt.strip()}"},
-        ],
-        response_format=_DietPlanDraft,
-        **openai_parse_kwargs(
-            max_tokens=max(3500, n_days * 1600),
-            temperature=0.35,
-            reasoning_effort="low",
-        ),
-    )
-    parsed = resp.choices[0].message.parsed
-    usage = resp.usage
-    if usage and (usage.prompt_tokens or usage.completion_tokens):
+    per_day_budget = 2800 if effective_lang == "ka" else 1800
+    base_max_tokens = min(24000, max(6000, n_days * per_day_budget))
+
+    parsed: _DietPlanDraft | None = None
+    total_prompt_tok = 0
+    total_comp_tok = 0
+    last_err: Exception | None = None
+
+    for attempt in range(2):
+        extra_concise = (
+            "\nKeep each recipe step short (1 crisp sentence) and ingredients concise so the complete JSON fits cleanly."
+            if attempt == 1
+            else ""
+        )
+        try:
+            resp = await client.beta.chat.completions.parse(
+                messages=[
+                    {"role": "system", "content": system_prompt + extra_concise},
+                    {"role": "user", "content": f"USER DIET REQUEST:\n{prompt.strip()}"},
+                ],
+                response_format=_DietPlanDraft,
+                **openai_parse_kwargs(
+                    max_tokens=min(28000, base_max_tokens + attempt * 6000),
+                    temperature=0.35,
+                    reasoning_effort="none",
+                ),
+            )
+            usage = resp.usage
+            if usage:
+                total_prompt_tok += int(usage.prompt_tokens or 0)
+                total_comp_tok += int(usage.completion_tokens or 0)
+            parsed = resp.choices[0].message.parsed
+            if parsed and parsed.days:
+                break
+        except Exception as exc:
+            last_err = exc
+            logger.warning("Diet plan parse attempt %d failed (%s): %s", attempt + 1, type(exc).__name__, exc)
+
+    if total_prompt_tok or total_comp_tok:
         next_wallet = await db.record_token_usage(
             user_id,
             None,
             "diet_plan_generate",
-            int(usage.prompt_tokens or 0),
-            int(usage.completion_tokens or 0),
+            total_prompt_tok,
+            total_comp_tok,
         )
         await event_bus.publish(user_id, "tokens.updated", next_wallet.model_dump(mode="json"))
 
     if not parsed or not parsed.days:
-        raise RuntimeError("Could not generate diet plan structure.")
+        raise RuntimeError(f"Could not generate diet plan structure: {last_err or 'empty output'}")
 
-    # Parallel live YouTube recipe search for every unique meal
-    sem = asyncio.Semaphore(5)
+    # Fast parallel direct YouTube recipe lookup (hard 6.5s wall-clock cap)
     unique_queries: dict[str, tuple[str, str]] = {}
     for d in parsed.days:
         for m in d.meals:
@@ -310,22 +379,7 @@ async def generate_diet_plan(
             if key not in unique_queries:
                 unique_queries[key] = (m.name, m.youtube_search_query or m.name)
 
-    keys = list(unique_queries.keys())
-    yt_tasks = [
-        _find_youtube_video(unique_queries[k][0], unique_queries[k][1], sem)
-        for k in keys
-    ]
-    yt_results = await asyncio.gather(*yt_tasks, return_exceptions=True)
-    yt_map: dict[str, tuple[str, str]] = {}
-    for k, r in zip(keys, yt_results):
-        if isinstance(r, tuple):
-            yt_map[k] = r
-        else:
-            q = unique_queries[k][1]
-            yt_map[k] = (
-                f"https://www.youtube.com/results?search_query={quote_plus(q + ' recipe')}",
-                f"YouTube: {q}",
-            )
+    yt_map = await resolve_youtube_batch(unique_queries, default_suffix="recipe", max_total_secs=6.5)
 
     days_models: list[DietDay] = []
     for d_idx, d_draft in enumerate(parsed.days[:7]):

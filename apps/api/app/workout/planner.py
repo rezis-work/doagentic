@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.db.postgres import db
-from app.diet.planner import _find_youtube_video, generate_diet_plan
+from app.diet.planner import _find_youtube_video, generate_diet_plan, resolve_youtube_batch
 from app.events.bus import event_bus
 from app.llm import openai_parse_kwargs
 from app.schemas.models import (
@@ -35,9 +35,9 @@ _GEORGIAN_RE = re.compile(r"[\u10A0-\u10FF]")
 class _ExerciseDraft(BaseModel):
     name: str = Field(description="Clear exercise name in the user's language")
     muscle_group: str = Field(description="Primary muscle group e.g. Chest, Back, Quads, Shoulders")
-    sets: int = Field(ge=1, le=8)
+    sets: int = Field(ge=1, le=12)
     reps_target: str = Field(description="Rep target e.g. '8-10', '12-15', '30s hold'")
-    rest_secs: int = Field(ge=20, le=300, description="Rest timer seconds between sets e.g. 60, 90, 120")
+    rest_secs: int = Field(ge=0, le=600, description="Rest timer seconds between sets e.g. 60, 90, 120")
     target_weight_hint: str = Field(
         default="",
         description="Practical starting or progressive-overload weight hint e.g. 'RPE 8 · ~75kg' or 'Bodyweight'",
@@ -58,7 +58,7 @@ class _WorkoutDayDraft(BaseModel):
     day_number: int = Field(ge=1, le=7)
     is_rest_day: bool = False
     focus: str = Field(description="Session focus e.g. 'Push — Chest, Shoulders & Triceps' or 'Active Recovery'")
-    duration_mins: int = Field(ge=10, le=120)
+    duration_mins: int = Field(ge=0, le=240)
     warmup: list[str] = Field(default_factory=list, description="2-4 quick dynamic warmup items (empty on rest days)")
     exercises: list[_ExerciseDraft] = Field(
         default_factory=list,
@@ -275,58 +275,69 @@ async def generate_workout_plan(
     )
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
-    resp = await client.beta.chat.completions.parse(
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"USER WORKOUT REQUEST:\n{prompt.strip()}"},
-        ],
-        response_format=_WorkoutPlanDraft,
-        **openai_parse_kwargs(
-            max_tokens=max(3800, total_schedule_days * 1200),
-            temperature=0.3,
-            reasoning_effort="low",
-        ),
-    )
-    parsed = resp.choices[0].message.parsed
-    usage = resp.usage
-    if usage and (usage.prompt_tokens or usage.completion_tokens):
+    per_day_budget = 2400 if effective_lang == "ka" else 1600
+    base_max_tokens = min(22000, max(6000, total_schedule_days * per_day_budget))
+
+    parsed: _WorkoutPlanDraft | None = None
+    total_prompt_tok = 0
+    total_comp_tok = 0
+    last_err: Exception | None = None
+
+    for attempt in range(2):
+        extra_concise = (
+            "\nKeep form cues concise (1 short phrase each) so the complete JSON fits cleanly."
+            if attempt == 1
+            else ""
+        )
+        try:
+            resp = await client.beta.chat.completions.parse(
+                messages=[
+                    {"role": "system", "content": system_prompt + extra_concise},
+                    {"role": "user", "content": f"USER WORKOUT REQUEST:\n{prompt.strip()}"},
+                ],
+                response_format=_WorkoutPlanDraft,
+                **openai_parse_kwargs(
+                    max_tokens=min(26000, base_max_tokens + attempt * 5000),
+                    temperature=0.3,
+                    reasoning_effort="none",
+                ),
+            )
+            usage = resp.usage
+            if usage:
+                total_prompt_tok += int(usage.prompt_tokens or 0)
+                total_comp_tok += int(usage.completion_tokens or 0)
+            parsed = resp.choices[0].message.parsed
+            if parsed and parsed.days:
+                break
+        except Exception as exc:
+            last_err = exc
+            logger.warning("Workout plan parse attempt %d failed (%s): %s", attempt + 1, type(exc).__name__, exc)
+
+    if total_prompt_tok or total_comp_tok:
         next_wallet = await db.record_token_usage(
             user_id,
             None,
             "workout_plan_generate",
-            int(usage.prompt_tokens or 0),
-            int(usage.completion_tokens or 0),
+            total_prompt_tok,
+            total_comp_tok,
         )
         await event_bus.publish(user_id, "tokens.updated", next_wallet.model_dump(mode="json"))
 
     if not parsed or not parsed.days:
-        raise RuntimeError("Could not generate workout plan.")
+        raise RuntimeError(f"Could not generate workout plan: {last_err or 'empty output'}")
 
-    # Parallel real YouTube Form Demo lookup for every unique exercise
-    sem = asyncio.Semaphore(5)
+    # Fast parallel direct YouTube Form Demo lookup (hard 6.5s wall-clock cap)
     unique_queries: dict[str, tuple[str, str]] = {}
     for d in parsed.days:
         for ex in d.exercises:
+            raw_q = (ex.youtube_search_query or ex.name).strip()
+            if not any(k in raw_q.lower() for k in ("form", "tutorial", "how to", "exercise")):
+                raw_q = f"{raw_q} proper form tutorial"
             key = (ex.youtube_search_query or ex.name).strip().lower()
             if key not in unique_queries:
-                unique_queries[key] = (ex.name, ex.youtube_search_query or ex.name)
+                unique_queries[key] = (ex.name, raw_q)
 
-    keys = list(unique_queries.keys())
-    yt_tasks = [
-        _find_exercise_youtube(unique_queries[k][0], unique_queries[k][1], sem)
-        for k in keys
-    ]
-    yt_results = await asyncio.gather(*yt_tasks, return_exceptions=True)
-    yt_map: dict[str, tuple[str, str]] = {}
-    for k, r in zip(keys, yt_results):
-        if isinstance(r, tuple):
-            yt_map[k] = r
-        else:
-            q = unique_queries[k][1]
-            yt_map[k] = (
-                f"https://www.youtube.com/results?search_query={quote_plus(q + ' proper form')}",
-                f"YouTube: {q}",
-            )
+    yt_map = await resolve_youtube_batch(unique_queries, default_suffix=None, max_total_secs=6.5)
 
     safe_time = preferred_time if re.match(r"^\d{2}:\d{2}$", preferred_time or "") else "18:30"
     days_models: list[WorkoutDay] = []
