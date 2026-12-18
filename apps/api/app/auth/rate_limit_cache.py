@@ -42,6 +42,9 @@ class DistributedGuardAndCache:
                 decode_responses=True,
                 socket_connect_timeout=5,
                 socket_timeout=5,
+                socket_keepalive=True,
+                health_check_interval=30,
+                retry_on_timeout=True,
             )
             await self._redis.ping()
             logger.info("Voice auth distributed Redis rate-limiter & cache active")

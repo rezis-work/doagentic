@@ -7,8 +7,10 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
+import psycopg
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
 from openai import AsyncOpenAI
@@ -237,7 +239,13 @@ async def get_current_user(request: Request) -> UserProfile:
     if not raw:
         raise HTTPException(status_code=401, detail="Speak your agent code to enter.")
     token_hash = hash_session_token(raw)
-    row = await db.get_session_record(token_hash)
+    try:
+        row = await db.get_session_record(token_hash)
+    except (psycopg.OperationalError, psycopg.InterfaceError):
+        logger.warning("Transient DB socket drop in get_current_user; refreshing pool and retrying once")
+        if db.pool is not None:
+            await db.pool.check()
+        row = await db.get_session_record(token_hash)
     if not row:
         raise HTTPException(status_code=401, detail="Session locked or expired.")
 
@@ -396,6 +404,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(psycopg.OperationalError)
+@app.exception_handler(psycopg.InterfaceError)
+async def _handle_transient_db_error(request: Request, exc: Exception) -> JSONResponse:
+    logger.warning("Transient Postgres connection drop on %s %s: %s", request.method, request.url.path, exc)
+    if db.pool is not None:
+        try:
+            await db.pool.check()
+        except Exception:
+            pass
+    return JSONResponse(
+        status_code=503,
+        headers={"Retry-After": "1"},
+        content={"detail": "Database connection refreshed — please retry."},
+    )
 
 
 # ---------- Health ----------

@@ -73,7 +73,21 @@ class Database:
             min_size=1,
             max_size=10,
             open=False,
-            kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+            check=AsyncConnectionPool.check_connection,
+            max_idle=120.0,
+            max_lifetime=1200.0,
+            reconnect_timeout=60.0,
+            timeout=20.0,
+            kwargs={
+                "autocommit": True,
+                "prepare_threshold": 0,
+                "row_factory": dict_row,
+                "connect_timeout": 10,
+                "keepalives": 1,
+                "keepalives_idle": 30,
+                "keepalives_interval": 10,
+                "keepalives_count": 3,
+            },
         )
         await self.pool.open()
         await self.init_schema()

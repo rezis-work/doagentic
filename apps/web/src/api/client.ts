@@ -119,29 +119,55 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: authHeaders(
-      init?.body instanceof FormData
-        ? {}
-        : { 'Content-Type': 'application/json', ...(init?.headers as Record<string, string>) },
-    ),
-  })
-  if (res.status === 401) {
-    throw new UnauthorizedError()
-  }
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`
+  const method = (init?.method || 'GET').toUpperCase()
+  const maxAttempts = method === 'GET' ? 2 : 2
+  let lastErr: Error | null = null
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let res: Response
     try {
-      const json = (await res.json()) as { detail?: string }
-      if (json.detail) detail = json.detail
-    } catch {
-      const text = await res.text()
-      if (text) detail = text
+      res = await fetch(`${API_BASE}${path}`, {
+        ...init,
+        headers: authHeaders(
+          init?.body instanceof FormData
+            ? {}
+            : { 'Content-Type': 'application/json', ...(init?.headers as Record<string, string>) },
+        ),
+      })
+    } catch (netErr) {
+      if (attempt < maxAttempts && method === 'GET') {
+        await new Promise((r) => setTimeout(r, 450))
+        continue
+      }
+      throw netErr instanceof Error ? netErr : new Error('Network error')
     }
-    throw new Error(detail)
+
+    if (res.status === 401) {
+      throw new UnauthorizedError()
+    }
+
+    // Transparently retry once on brief 502/503/504 (DB socket refresh or Fly rolling restart)
+    if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts) {
+      await new Promise((r) => setTimeout(r, 450))
+      continue
+    }
+
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`
+      try {
+        const json = (await res.json()) as { detail?: string }
+        if (json.detail) detail = json.detail
+      } catch {
+        const text = await res.text()
+        if (text) detail = text
+      }
+      lastErr = new Error(detail)
+      throw lastErr
+    }
+    return res.json() as Promise<T>
   }
-  return res.json() as Promise<T>
+
+  throw lastErr ?? new Error('Request failed')
 }
 
 export const api = {

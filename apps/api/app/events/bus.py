@@ -21,6 +21,8 @@ class EventBus:
     def __init__(self) -> None:
         self._subscribers: dict[str, set[asyncio.Queue[tuple[str, str]]]] = defaultdict(set)
         self._redis: aioredis.Redis | None = None
+        self._pubsub_redis: aioredis.Redis | None = None
+        self._redis_url: str = ""
         self._listener_task: asyncio.Task[Any] | None = None
         self.redis_connected: bool = False
 
@@ -28,58 +30,84 @@ class EventBus:
         url = get_settings().redis_url.strip()
         if not url:
             return
+        self._redis_url = url
         try:
-            self._redis = aioredis.from_url(url, decode_responses=True, socket_timeout=5.0)
+            self._redis = aioredis.from_url(
+                url,
+                decode_responses=True,
+                socket_connect_timeout=5.0,
+                socket_timeout=5.0,
+                socket_keepalive=True,
+                health_check_interval=30,
+                retry_on_timeout=True,
+            )
             await self._redis.ping()
+            self._pubsub_redis = aioredis.from_url(
+                url,
+                decode_responses=True,
+                socket_connect_timeout=5.0,
+                socket_timeout=None,
+                socket_keepalive=True,
+                health_check_interval=30,
+            )
             self.redis_connected = True
             self._listener_task = asyncio.create_task(self._redis_listener())
             logger.info("Connected to Redis for distributed SSE & rate limiting")
         except Exception as exc:
             logger.warning("Redis unavailable (%s) — falling back to in-memory EventBus", exc)
             self._redis = None
+            self._pubsub_redis = None
             self.redis_connected = False
 
     async def stop(self) -> None:
         if self._listener_task:
             self._listener_task.cancel()
             self._listener_task = None
-        if self._redis:
-            try:
-                await self._redis.aclose()
-            except Exception:
-                pass
-            self._redis = None
+        for client in (self._pubsub_redis, self._redis):
+            if client:
+                try:
+                    await client.aclose()
+                except Exception:
+                    pass
+        self._pubsub_redis = None
+        self._redis = None
         self.redis_connected = False
 
     async def _redis_listener(self) -> None:
-        assert self._redis is not None
-        pubsub = self._redis.pubsub()
-        await pubsub.psubscribe("do_agentic:user:*")
-        try:
-            async for msg in pubsub.listen():
-                if msg.get("type") != "pmessage":
-                    continue
-                channel = str(msg.get("channel", ""))
-                user_id = channel.removeprefix("do_agentic:user:")
-                raw_data = msg.get("data")
-                if not isinstance(raw_data, str):
-                    continue
-                try:
-                    envelope = json.loads(raw_data)
-                    event_type = str(envelope["event"])
-                    encoded = json.dumps(envelope["payload"], default=str)
-                    self._deliver_local(user_id, event_type, encoded)
-                except Exception:
-                    continue
-        except asyncio.CancelledError:
-            pass
-        except Exception as exc:
-            logger.warning("Redis pubsub listener ended: %s", exc)
-        finally:
+        backoff = 1.0
+        while True:
+            if not self._pubsub_redis:
+                return
+            pubsub = self._pubsub_redis.pubsub()
             try:
-                await pubsub.close()
-            except Exception:
-                pass
+                await pubsub.psubscribe("do_agentic:user:*")
+                backoff = 1.0
+                async for msg in pubsub.listen():
+                    if msg.get("type") != "pmessage":
+                        continue
+                    channel = str(msg.get("channel", ""))
+                    user_id = channel.removeprefix("do_agentic:user:")
+                    raw_data = msg.get("data")
+                    if not isinstance(raw_data, str):
+                        continue
+                    try:
+                        envelope = json.loads(raw_data)
+                        event_type = str(envelope["event"])
+                        encoded = json.dumps(envelope["payload"], default=str)
+                        self._deliver_local(user_id, event_type, encoded)
+                    except Exception:
+                        continue
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:
+                logger.warning("Redis pubsub listener disconnected (%s) — reconnecting in %.1fs", exc, backoff)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2.0, 15.0)
+            finally:
+                try:
+                    await pubsub.close()
+                except Exception:
+                    pass
 
     def _deliver_local(self, user_id: str, event_type: str, encoded: str) -> None:
         queues = self._subscribers.get(user_id)
