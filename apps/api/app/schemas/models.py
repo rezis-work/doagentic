@@ -1256,5 +1256,104 @@ class ScheduleMovieNightResponse(BaseModel):
     agent_reply: str = ""
 
 
+# ---------- Agentic Hydration / Drink Water Coach ----------
+
+HydrationSpan = Literal["month", "year"]
+
+
+class HydrationSlot(BaseModel):
+    id: str
+    time_local: str = "08:00"
+    amount_ml: int = 300
+    label: str = ""
+    tip: str = ""
+
+
+class HydrationPlan(BaseModel):
+    id: str
+    title: str
+    summary: str = ""
+    raw_profile_prompt: str = ""
+    weight_kg: float | None = None
+    height_cm: float | None = None
+    age: int | None = None
+    activity_level: str = "moderate"
+    health_conditions: str = ""
+    wake_time: str = "07:30"
+    sleep_time: str = "23:00"
+    daily_target_ml: int = 2500
+    daily_target_liters: float = 2.5
+    calculation_rationale: str = ""
+    medical_safety_note: str = ""
+    slots: list[HydrationSlot] = Field(default_factory=list)
+    schedule_span: HydrationSpan = "month"
+    start_date: str
+    active_until: str
+    timezone: str = "Asia/Tbilisi"
+    push_reminders_enabled: bool = True
+    calendar_attached: bool = False
+    calendar_events_count: int = 0
+    calendar_event_ids: list[str] = Field(default_factory=list)
+    lang: LangCode = "en"
+    created_at: datetime
+    updated_at: datetime
+
+
+class HydrationDayLog(BaseModel):
+    date_iso: str
+    total_ml: int = 0
+    target_ml: int = 2500
+    completed_slot_ids: list[str] = Field(default_factory=list)
+    extra_ml: int = 0
+
+
+class HydrationSnapshotResponse(BaseModel):
+    plan: HydrationPlan | None = None
+    today_log: HydrationDayLog
+    recent_logs: list[HydrationDayLog] = Field(default_factory=list)
+    streak_days: int = 0
+
+
+class CreateHydrationPlanRequest(BaseModel):
+    prompt: str = Field(default="", max_length=1500)
+    weight_kg: float | None = Field(default=None, ge=25, le=300)
+    height_cm: float | None = Field(default=None, ge=100, le=250)
+    age: int | None = Field(default=None, ge=10, le=110)
+    activity_level: str | None = Field(default=None, max_length=40)
+    health_conditions: str | None = Field(default=None, max_length=600)
+    wake_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    sleep_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    schedule_span: HydrationSpan = "month"
+    attach_to_calendar: bool = True
+    timezone: str | None = None
+    lang: LangCode = "en"
+
+
+class ExtendHydrationRequest(BaseModel):
+    mode: HydrationSpan = "month"
+    attach_to_calendar: bool = True
+    lang: LangCode = "en"
+
+
+class LogWaterRequest(BaseModel):
+    slot_id: str | None = None
+    add_ml: int | None = Field(default=None, ge=-2000, le=3000)
+    date_iso: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class HydrationAgentCommandRequest(BaseModel):
+    instruction: str = Field(min_length=2, max_length=800)
+    lang: LangCode = "en"
+
+
+class HydrationActionResponse(BaseModel):
+    plan: HydrationPlan | None = None
+    today_log: HydrationDayLog
+    recent_logs: list[HydrationDayLog] = Field(default_factory=list)
+    streak_days: int = 0
+    calendar_events_created: int = 0
+    agent_reply: str = ""
+
+
 StageSnapshotResponse.model_rebuild()
 PublicShareResponse.model_rebuild()

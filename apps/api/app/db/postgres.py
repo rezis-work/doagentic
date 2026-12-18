@@ -26,6 +26,9 @@ from app.schemas.models import (
     FinalArtifact,
     GoalResponse,
     GoalStatus,
+    HydrationDayLog,
+    HydrationPlan,
+    HydrationSlot,
     MemoryItem,
     MissionState,
     MorningBriefing,
@@ -617,6 +620,58 @@ class Database:
             )
             await conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_user_movies_user_imdb ON user_movies (user_id, imdb_id) WHERE imdb_id IS NOT NULL;"
+            )
+
+            # Agentic Hydration / Drink Water Coach (Plans + Daily Logs)
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS hydration_plans (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL,
+                    summary TEXT NOT NULL DEFAULT '',
+                    raw_profile_prompt TEXT NOT NULL DEFAULT '',
+                    weight_kg REAL,
+                    height_cm REAL,
+                    age INT,
+                    activity_level TEXT NOT NULL DEFAULT 'moderate',
+                    health_conditions TEXT NOT NULL DEFAULT '',
+                    wake_time TEXT NOT NULL DEFAULT '07:30',
+                    sleep_time TEXT NOT NULL DEFAULT '23:00',
+                    daily_target_ml INT NOT NULL DEFAULT 2500,
+                    calculation_rationale TEXT NOT NULL DEFAULT '',
+                    medical_safety_note TEXT NOT NULL DEFAULT '',
+                    slots_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    schedule_span TEXT NOT NULL DEFAULT 'month',
+                    start_date TEXT NOT NULL,
+                    active_until TEXT NOT NULL,
+                    timezone TEXT NOT NULL DEFAULT 'Asia/Tbilisi',
+                    push_reminders_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                    calendar_attached BOOLEAN NOT NULL DEFAULT FALSE,
+                    calendar_events_count INT NOT NULL DEFAULT 0,
+                    calendar_event_ids TEXT[] NOT NULL DEFAULT '{}',
+                    lang TEXT NOT NULL DEFAULT 'en',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS hydration_logs (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    date_iso TEXT NOT NULL,
+                    total_ml INT NOT NULL DEFAULT 0,
+                    target_ml INT NOT NULL DEFAULT 2500,
+                    completed_slot_ids TEXT[] NOT NULL DEFAULT '{}',
+                    extra_ml INT NOT NULL DEFAULT 0,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (user_id, date_iso)
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_hydration_logs_user_date ON hydration_logs (user_id, date_iso DESC);"
             )
 
     # ---------- Users & Sessions ----------
@@ -3547,6 +3602,323 @@ class Database:
                 (movie_id, user_id),
             )
             return cur.rowcount > 0
+
+    # ---------- Agentic Hydration / Drink Water Coach ----------
+
+    @staticmethod
+    def _row_to_hydration_plan(row: dict[str, Any]) -> HydrationPlan:
+        slots: list[HydrationSlot] = []
+        for s in row.get("slots_json") or []:
+            try:
+                slots.append(HydrationSlot.model_validate(s))
+            except Exception:
+                continue
+        daily_ml = int(row.get("daily_target_ml") or 2500)
+        span = "year" if str(row.get("schedule_span") or "") == "year" else "month"
+        return HydrationPlan(
+            id=str(row["id"]),
+            title=str(row["title"]),
+            summary=str(row.get("summary") or ""),
+            raw_profile_prompt=str(row.get("raw_profile_prompt") or ""),
+            weight_kg=float(row["weight_kg"]) if row.get("weight_kg") is not None else None,
+            height_cm=float(row["height_cm"]) if row.get("height_cm") is not None else None,
+            age=int(row["age"]) if row.get("age") is not None else None,
+            activity_level=str(row.get("activity_level") or "moderate"),
+            health_conditions=str(row.get("health_conditions") or ""),
+            wake_time=str(row.get("wake_time") or "07:30"),
+            sleep_time=str(row.get("sleep_time") or "23:00"),
+            daily_target_ml=daily_ml,
+            daily_target_liters=round(daily_ml / 1000.0, 2),
+            calculation_rationale=str(row.get("calculation_rationale") or ""),
+            medical_safety_note=str(row.get("medical_safety_note") or ""),
+            slots=slots,
+            schedule_span=span,  # type: ignore[arg-type]
+            start_date=str(row["start_date"]),
+            active_until=str(row["active_until"]),
+            timezone=str(row.get("timezone") or "Asia/Tbilisi"),
+            push_reminders_enabled=bool(row.get("push_reminders_enabled", True)),
+            calendar_attached=bool(row.get("calendar_attached", False)),
+            calendar_events_count=int(row.get("calendar_events_count") or 0),
+            calendar_event_ids=list(row.get("calendar_event_ids") or []),
+            lang="ka" if row.get("lang") == "ka" else "en",
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    async def get_hydration_plan(self, user_id: str) -> HydrationPlan | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT * FROM hydration_plans WHERE user_id = %s;", (user_id,))
+            row = await cur.fetchone()
+        return self._row_to_hydration_plan(row) if row else None
+
+    async def upsert_hydration_plan(
+        self,
+        user_id: str,
+        *,
+        title: str,
+        summary: str,
+        raw_profile_prompt: str,
+        weight_kg: float | None,
+        height_cm: float | None,
+        age: int | None,
+        activity_level: str,
+        health_conditions: str,
+        wake_time: str,
+        sleep_time: str,
+        daily_target_ml: int,
+        calculation_rationale: str,
+        medical_safety_note: str,
+        slots: list[HydrationSlot],
+        schedule_span: str,
+        start_date: str,
+        active_until: str,
+        timezone_name: str,
+        push_reminders_enabled: bool = True,
+        calendar_attached: bool = False,
+        calendar_events_count: int = 0,
+        calendar_event_ids: list[str] | None = None,
+        lang: str = "en",
+    ) -> HydrationPlan:
+        assert self.pool is not None
+        plan_id = f"hyd_{uuid.uuid4().hex[:12]}"
+        now = datetime.now(timezone.utc)
+        slots_payload = json.dumps([s.model_dump() for s in slots])
+        cal_ids = list(calendar_event_ids or [])
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO hydration_plans (
+                    id, user_id, title, summary, raw_profile_prompt,
+                    weight_kg, height_cm, age, activity_level, health_conditions,
+                    wake_time, sleep_time, daily_target_ml, calculation_rationale,
+                    medical_safety_note, slots_json, schedule_span, start_date, active_until,
+                    timezone, push_reminders_enabled, calendar_attached,
+                    calendar_events_count, calendar_event_ids, lang, created_at, updated_at
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s::jsonb, %s, %s, %s,
+                    %s, %s, %s,
+                    %s, %s, %s, %s, %s
+                )
+                ON CONFLICT (user_id) DO UPDATE SET
+                    title = EXCLUDED.title,
+                    summary = EXCLUDED.summary,
+                    raw_profile_prompt = EXCLUDED.raw_profile_prompt,
+                    weight_kg = EXCLUDED.weight_kg,
+                    height_cm = EXCLUDED.height_cm,
+                    age = EXCLUDED.age,
+                    activity_level = EXCLUDED.activity_level,
+                    health_conditions = EXCLUDED.health_conditions,
+                    wake_time = EXCLUDED.wake_time,
+                    sleep_time = EXCLUDED.sleep_time,
+                    daily_target_ml = EXCLUDED.daily_target_ml,
+                    calculation_rationale = EXCLUDED.calculation_rationale,
+                    medical_safety_note = EXCLUDED.medical_safety_note,
+                    slots_json = EXCLUDED.slots_json,
+                    schedule_span = EXCLUDED.schedule_span,
+                    start_date = EXCLUDED.start_date,
+                    active_until = EXCLUDED.active_until,
+                    timezone = EXCLUDED.timezone,
+                    push_reminders_enabled = EXCLUDED.push_reminders_enabled,
+                    calendar_attached = EXCLUDED.calendar_attached,
+                    calendar_events_count = EXCLUDED.calendar_events_count,
+                    calendar_event_ids = EXCLUDED.calendar_event_ids,
+                    lang = EXCLUDED.lang,
+                    updated_at = EXCLUDED.updated_at
+                RETURNING *;
+                """,
+                (
+                    plan_id,
+                    user_id,
+                    title[:140],
+                    summary[:400],
+                    raw_profile_prompt[:1500],
+                    weight_kg,
+                    height_cm,
+                    age,
+                    activity_level[:40],
+                    health_conditions[:600],
+                    wake_time[:5],
+                    sleep_time[:5],
+                    int(daily_target_ml),
+                    calculation_rationale[:700],
+                    medical_safety_note[:600],
+                    slots_payload,
+                    "year" if schedule_span == "year" else "month",
+                    start_date,
+                    active_until,
+                    timezone_name[:64],
+                    bool(push_reminders_enabled),
+                    bool(calendar_attached),
+                    int(calendar_events_count),
+                    cal_ids,
+                    "ka" if lang == "ka" else "en",
+                    now,
+                    now,
+                ),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return self._row_to_hydration_plan(row)
+
+    async def update_hydration_plan_fields(
+        self,
+        user_id: str,
+        *,
+        daily_target_ml: int | None = None,
+        slots: list[HydrationSlot] | None = None,
+        schedule_span: str | None = None,
+        active_until: str | None = None,
+        push_reminders_enabled: bool | None = None,
+        calendar_attached: bool | None = None,
+        calendar_events_count: int | None = None,
+        calendar_event_ids: list[str] | None = None,
+    ) -> HydrationPlan | None:
+        assert self.pool is not None
+        fields: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+        if daily_target_ml is not None:
+            fields.append("daily_target_ml = %s")
+            params.append(int(daily_target_ml))
+        if slots is not None:
+            fields.append("slots_json = %s::jsonb")
+            params.append(json.dumps([s.model_dump() for s in slots]))
+        if schedule_span is not None:
+            fields.append("schedule_span = %s")
+            params.append("year" if schedule_span == "year" else "month")
+        if active_until is not None:
+            fields.append("active_until = %s")
+            params.append(active_until)
+        if push_reminders_enabled is not None:
+            fields.append("push_reminders_enabled = %s")
+            params.append(bool(push_reminders_enabled))
+        if calendar_attached is not None:
+            fields.append("calendar_attached = %s")
+            params.append(bool(calendar_attached))
+        if calendar_events_count is not None:
+            fields.append("calendar_events_count = %s")
+            params.append(int(calendar_events_count))
+        if calendar_event_ids is not None:
+            fields.append("calendar_event_ids = %s")
+            params.append(list(calendar_event_ids))
+        params.append(user_id)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE hydration_plans SET {', '.join(fields)} WHERE user_id = %s RETURNING *;",
+                tuple(params),
+            )
+            row = await cur.fetchone()
+        return self._row_to_hydration_plan(row) if row else None
+
+    async def delete_hydration_plan(self, user_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("DELETE FROM hydration_plans WHERE user_id = %s;", (user_id,))
+            return cur.rowcount > 0
+
+    async def get_hydration_day_log(
+        self,
+        user_id: str,
+        date_iso: str,
+        default_target_ml: int = 2500,
+    ) -> HydrationDayLog:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM hydration_logs WHERE user_id = %s AND date_iso = %s;",
+                (user_id, date_iso),
+            )
+            row = await cur.fetchone()
+        if not row:
+            return HydrationDayLog(
+                date_iso=date_iso,
+                total_ml=0,
+                target_ml=default_target_ml,
+                completed_slot_ids=[],
+                extra_ml=0,
+            )
+        return HydrationDayLog(
+            date_iso=str(row["date_iso"]),
+            total_ml=int(row.get("total_ml") or 0),
+            target_ml=int(row.get("target_ml") or default_target_ml),
+            completed_slot_ids=list(row.get("completed_slot_ids") or []),
+            extra_ml=int(row.get("extra_ml") or 0),
+        )
+
+    async def upsert_hydration_day_log(
+        self,
+        user_id: str,
+        *,
+        date_iso: str,
+        total_ml: int,
+        target_ml: int,
+        completed_slot_ids: list[str],
+        extra_ml: int,
+    ) -> HydrationDayLog:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO hydration_logs (user_id, date_iso, total_ml, target_ml, completed_slot_ids, extra_ml, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (user_id, date_iso) DO UPDATE SET
+                    total_ml = EXCLUDED.total_ml,
+                    target_ml = EXCLUDED.target_ml,
+                    completed_slot_ids = EXCLUDED.completed_slot_ids,
+                    extra_ml = EXCLUDED.extra_ml,
+                    updated_at = NOW()
+                RETURNING *;
+                """,
+                (user_id, date_iso, max(0, int(total_ml)), int(target_ml), list(completed_slot_ids), int(extra_ml)),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return HydrationDayLog(
+            date_iso=str(row["date_iso"]),
+            total_ml=int(row["total_ml"]),
+            target_ml=int(row["target_ml"]),
+            completed_slot_ids=list(row.get("completed_slot_ids") or []),
+            extra_ml=int(row["extra_ml"]),
+        )
+
+    async def list_recent_hydration_logs(self, user_id: str, days: int = 7) -> list[HydrationDayLog]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM hydration_logs WHERE user_id = %s ORDER BY date_iso DESC LIMIT %s;",
+                (user_id, max(1, min(60, days))),
+            )
+            rows = await cur.fetchall()
+        return [
+            HydrationDayLog(
+                date_iso=str(r["date_iso"]),
+                total_ml=int(r.get("total_ml") or 0),
+                target_ml=int(r.get("target_ml") or 2500),
+                completed_slot_ids=list(r.get("completed_slot_ids") or []),
+                extra_ml=int(r.get("extra_ml") or 0),
+            )
+            for r in rows
+        ]
+
+    async def list_active_hydration_plans_all_users(self) -> list[tuple[HydrationPlan, str]]:
+        """Return all active hydration plans with push reminders enabled for the 20s reminder loop."""
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT hp.*, COALESCE(p.push_enabled, TRUE) AS user_push_enabled
+                FROM hydration_plans hp
+                LEFT JOIN user_calendar_prefs p ON p.user_id = hp.user_id
+                WHERE hp.push_reminders_enabled = TRUE
+                  AND COALESCE(p.push_enabled, TRUE) = TRUE;
+                """
+            )
+            rows = await cur.fetchall()
+        return [(self._row_to_hydration_plan(r), str(r["user_id"])) for r in rows]
 
 
 db = Database()

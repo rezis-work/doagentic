@@ -1722,6 +1722,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/hydration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Hydration Endpoint */
+        get: operations["get_hydration_endpoint_api_hydration_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hydration/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Hydration Plan Endpoint */
+        post: operations["create_hydration_plan_endpoint_api_hydration_plan_post"];
+        /** Delete Hydration Plan Endpoint */
+        delete: operations["delete_hydration_plan_endpoint_api_hydration_plan_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hydration/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Extend Hydration Endpoint */
+        post: operations["extend_hydration_endpoint_api_hydration_extend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hydration/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Log Water Endpoint */
+        post: operations["log_water_endpoint_api_hydration_log_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hydration/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hydration Agent Command Endpoint */
+        post: operations["hydration_agent_command_endpoint_api_hydration_agent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hydration/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Toggle Hydration Reminders Endpoint */
+        patch: operations["toggle_hydration_reminders_endpoint_api_hydration_reminders_patch"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2598,6 +2701,47 @@ export interface components {
              */
             lang: "en" | "ka";
         };
+        /** CreateHydrationPlanRequest */
+        CreateHydrationPlanRequest: {
+            /**
+             * Prompt
+             * @default
+             */
+            prompt: string;
+            /** Weight Kg */
+            weight_kg?: number | null;
+            /** Height Cm */
+            height_cm?: number | null;
+            /** Age */
+            age?: number | null;
+            /** Activity Level */
+            activity_level?: string | null;
+            /** Health Conditions */
+            health_conditions?: string | null;
+            /** Wake Time */
+            wake_time?: string | null;
+            /** Sleep Time */
+            sleep_time?: string | null;
+            /**
+             * Schedule Span
+             * @default month
+             * @enum {string}
+             */
+            schedule_span: "month" | "year";
+            /**
+             * Attach To Calendar
+             * @default true
+             */
+            attach_to_calendar: boolean;
+            /** Timezone */
+            timezone?: string | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
         /** CreateNoteRequest */
         CreateNoteRequest: {
             /** Raw Content */
@@ -2985,6 +3129,26 @@ export interface components {
              */
             steering_chips?: string[];
         };
+        /** ExtendHydrationRequest */
+        ExtendHydrationRequest: {
+            /**
+             * Mode
+             * @default month
+             * @enum {string}
+             */
+            mode: "month" | "year";
+            /**
+             * Attach To Calendar
+             * @default true
+             */
+            attach_to_calendar: boolean;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
         /** FinalArtifact */
         FinalArtifact: {
             /** Outcome Title */
@@ -3127,6 +3291,220 @@ export interface components {
              * @default PQ-v1 · ML-DSA-65 (FIPS 204) + scrypt-512 + SHA3-512
              */
             crypto_suite: string;
+        };
+        /** HydrationActionResponse */
+        HydrationActionResponse: {
+            plan?: components["schemas"]["HydrationPlan"] | null;
+            today_log: components["schemas"]["HydrationDayLog"];
+            /** Recent Logs */
+            recent_logs?: components["schemas"]["HydrationDayLog"][];
+            /**
+             * Streak Days
+             * @default 0
+             */
+            streak_days: number;
+            /**
+             * Calendar Events Created
+             * @default 0
+             */
+            calendar_events_created: number;
+            /**
+             * Agent Reply
+             * @default
+             */
+            agent_reply: string;
+        };
+        /** HydrationAgentCommandRequest */
+        HydrationAgentCommandRequest: {
+            /** Instruction */
+            instruction: string;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** HydrationDayLog */
+        HydrationDayLog: {
+            /** Date Iso */
+            date_iso: string;
+            /**
+             * Total Ml
+             * @default 0
+             */
+            total_ml: number;
+            /**
+             * Target Ml
+             * @default 2500
+             */
+            target_ml: number;
+            /** Completed Slot Ids */
+            completed_slot_ids?: string[];
+            /**
+             * Extra Ml
+             * @default 0
+             */
+            extra_ml: number;
+        };
+        /** HydrationPlan */
+        HydrationPlan: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Raw Profile Prompt
+             * @default
+             */
+            raw_profile_prompt: string;
+            /** Weight Kg */
+            weight_kg?: number | null;
+            /** Height Cm */
+            height_cm?: number | null;
+            /** Age */
+            age?: number | null;
+            /**
+             * Activity Level
+             * @default moderate
+             */
+            activity_level: string;
+            /**
+             * Health Conditions
+             * @default
+             */
+            health_conditions: string;
+            /**
+             * Wake Time
+             * @default 07:30
+             */
+            wake_time: string;
+            /**
+             * Sleep Time
+             * @default 23:00
+             */
+            sleep_time: string;
+            /**
+             * Daily Target Ml
+             * @default 2500
+             */
+            daily_target_ml: number;
+            /**
+             * Daily Target Liters
+             * @default 2.5
+             */
+            daily_target_liters: number;
+            /**
+             * Calculation Rationale
+             * @default
+             */
+            calculation_rationale: string;
+            /**
+             * Medical Safety Note
+             * @default
+             */
+            medical_safety_note: string;
+            /** Slots */
+            slots?: components["schemas"]["HydrationSlot"][];
+            /**
+             * Schedule Span
+             * @default month
+             * @enum {string}
+             */
+            schedule_span: "month" | "year";
+            /** Start Date */
+            start_date: string;
+            /** Active Until */
+            active_until: string;
+            /**
+             * Timezone
+             * @default Asia/Tbilisi
+             */
+            timezone: string;
+            /**
+             * Push Reminders Enabled
+             * @default true
+             */
+            push_reminders_enabled: boolean;
+            /**
+             * Calendar Attached
+             * @default false
+             */
+            calendar_attached: boolean;
+            /**
+             * Calendar Events Count
+             * @default 0
+             */
+            calendar_events_count: number;
+            /** Calendar Event Ids */
+            calendar_event_ids?: string[];
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** HydrationSlot */
+        HydrationSlot: {
+            /** Id */
+            id: string;
+            /**
+             * Time Local
+             * @default 08:00
+             */
+            time_local: string;
+            /**
+             * Amount Ml
+             * @default 300
+             */
+            amount_ml: number;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /**
+             * Tip
+             * @default
+             */
+            tip: string;
+        };
+        /** HydrationSnapshotResponse */
+        HydrationSnapshotResponse: {
+            plan?: components["schemas"]["HydrationPlan"] | null;
+            today_log: components["schemas"]["HydrationDayLog"];
+            /** Recent Logs */
+            recent_logs?: components["schemas"]["HydrationDayLog"][];
+            /**
+             * Streak Days
+             * @default 0
+             */
+            streak_days: number;
+        };
+        /** LogWaterRequest */
+        LogWaterRequest: {
+            /** Slot Id */
+            slot_id?: string | null;
+            /** Add Ml */
+            add_ml?: number | null;
+            /** Date Iso */
+            date_iso?: string | null;
         };
         /** LogWorkoutSetRequest */
         LogWorkoutSetRequest: {
@@ -7920,6 +8298,211 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScheduleMovieNightResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_hydration_endpoint_api_hydration_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HydrationSnapshotResponse"];
+                };
+            };
+        };
+    };
+    create_hydration_plan_endpoint_api_hydration_plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateHydrationPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HydrationActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_hydration_plan_endpoint_api_hydration_plan_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+    };
+    extend_hydration_endpoint_api_hydration_extend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtendHydrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HydrationActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    log_water_endpoint_api_hydration_log_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LogWaterRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HydrationSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hydration_agent_command_endpoint_api_hydration_agent_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HydrationAgentCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HydrationActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toggle_hydration_reminders_endpoint_api_hydration_reminders_patch: {
+        parameters: {
+            query?: {
+                enabled?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HydrationSnapshotResponse"];
                 };
             };
             /** @description Validation Error */

@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { ArrowLeft, Dumbbell, Link2, UtensilsCrossed } from 'lucide-react'
+import { ArrowLeft, Droplets, Dumbbell, Link2, UtensilsCrossed } from 'lucide-react'
 import type { DietPlan, WorkoutPlan } from '../api/client'
 import { useI18n } from '../i18n/LanguageContext'
 import { DietWorkspace } from './DietWorkspace'
+import { WaterWorkspace } from './WaterWorkspace'
 import { WorkoutWorkspace } from './WorkoutWorkspace'
 
 interface BodyStudioProps {
@@ -12,7 +13,7 @@ interface BodyStudioProps {
   onWorkoutPlansChange: (next: WorkoutPlan[]) => void
   onOpenCalendar: () => void
   onBack: () => void
-  initialTab?: 'diet' | 'gym'
+  initialTab?: 'diet' | 'gym' | 'water'
 }
 
 export function BodyStudio({
@@ -25,7 +26,7 @@ export function BodyStudio({
   initialTab = 'gym',
 }: BodyStudioProps) {
   const { t } = useI18n()
-  const [tab, setTab] = useState<'diet' | 'gym'>(initialTab)
+  const [tab, setTab] = useState<'diet' | 'gym' | 'water'>(initialTab)
 
   const hasSyncedPair =
     dietPlans.some((d) => Boolean(d.linked_workout_plan_id)) ||
@@ -103,6 +104,19 @@ export function BodyStudio({
             </span>
           )}
         </button>
+
+        <button
+          type="button"
+          onClick={() => setTab('water')}
+          className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-semibold transition ${
+            tab === 'water'
+              ? 'bg-sky-400/15 text-sky-100 ring-1 ring-sky-400/35'
+              : 'text-zinc-500 hover:text-zinc-200'
+          }`}
+        >
+          <Droplets className="h-3.5 w-3.5 text-sky-300" />
+          <span>{t('water')}</span>
+        </button>
       </div>
 
       {tab === 'diet' ? (
@@ -120,7 +134,7 @@ export function BodyStudio({
           onOpenCalendar={onOpenCalendar}
           onBack={onBack}
         />
-      ) : (
+      ) : tab === 'gym' ? (
         <WorkoutWorkspace
           plans={workoutPlans}
           onPlansChange={onWorkoutPlansChange}
@@ -130,6 +144,8 @@ export function BodyStudio({
           }}
           onOpenCalendar={onOpenCalendar}
         />
+      ) : (
+        <WaterWorkspace onOpenCalendar={onOpenCalendar} />
       )}
     </div>
   )

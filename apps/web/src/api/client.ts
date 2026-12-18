@@ -48,6 +48,11 @@ export type MovieSearchResult = components['schemas']['MovieSearchResult']
 export type MoviesSnapshot = components['schemas']['MoviesSnapshotResponse']
 export type SuggestMoviesResponse = components['schemas']['SuggestMoviesResponse']
 export type ScheduleMovieNightResponse = components['schemas']['ScheduleMovieNightResponse']
+export type HydrationSlot = components['schemas']['HydrationSlot']
+export type HydrationPlan = components['schemas']['HydrationPlan']
+export type HydrationDayLog = components['schemas']['HydrationDayLog']
+export type HydrationSnapshot = components['schemas']['HydrationSnapshotResponse']
+export type HydrationActionResponse = components['schemas']['HydrationActionResponse']
 export type NoteChecklistItem = components['schemas']['NoteChecklistItem']
 export type NoteCategory = QuickNote['category']
 export type NoteAccent = QuickNote['accent_color']
@@ -855,6 +860,56 @@ export const api = {
     request<{ status: string; id: string }>(`/api/movies/${movieId}`, {
       method: 'DELETE',
     }),
+
+  // Agentic Hydration / Drink Water Coach
+  getHydration: () => request<HydrationSnapshot>('/api/hydration'),
+
+  createHydrationPlan: (payload: {
+    prompt?: string
+    weight_kg?: number | null
+    height_cm?: number | null
+    age?: number | null
+    activity_level?: string | null
+    health_conditions?: string | null
+    wake_time?: string | null
+    sleep_time?: string | null
+    schedule_span?: 'month' | 'year'
+    attach_to_calendar?: boolean
+  }) =>
+    request<HydrationActionResponse>('/api/hydration/plan', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
+        lang: getStoredLang(),
+      }),
+    }),
+
+  extendHydration: (mode: 'month' | 'year', attach_to_calendar = true) =>
+    request<HydrationActionResponse>('/api/hydration/extend', {
+      method: 'POST',
+      body: JSON.stringify({ mode, attach_to_calendar, lang: getStoredLang() }),
+    }),
+
+  logWater: (payload: { slot_id?: string | null; add_ml?: number | null; date_iso?: string | null }) =>
+    request<HydrationSnapshot>('/api/hydration/log', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  hydrationAgentCommand: (instruction: string) =>
+    request<HydrationActionResponse>('/api/hydration/agent', {
+      method: 'POST',
+      body: JSON.stringify({ instruction, lang: getStoredLang() }),
+    }),
+
+  toggleHydrationReminders: (enabled: boolean) =>
+    request<HydrationSnapshot>(`/api/hydration/reminders?enabled=${enabled ? 'true' : 'false'}`, {
+      method: 'PATCH',
+    }),
+
+  deleteHydrationPlan: () =>
+    request<{ status: string }>('/api/hydration/plan', { method: 'DELETE' }),
 
   // Growth & Viral: "Try to Crack My AI Lock" Game
   createPublicLock: (payload: {

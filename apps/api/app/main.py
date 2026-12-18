@@ -76,6 +76,14 @@ from app.diet.planner import (
 )
 from app.events.bus import event_bus
 from app.integrations.telegram import handle_telegram_update, telegram_webhook_secret
+from app.hydration.coach import (
+    build_hydration_snapshot,
+    detach_hydration_from_calendar,
+    extend_hydration_plan,
+    generate_hydration_plan,
+    handle_hydration_agent_command,
+    log_water_intake,
+)
 from app.movies.concierge import (
     add_favorite_movie,
     learn_from_movie_reaction,
@@ -138,6 +146,7 @@ from app.schemas.models import (
     CoachAdjustWorkoutResponse,
     CreateDietPlanRequest,
     CreateGoalRequest,
+    CreateHydrationPlanRequest,
     CreateNoteRequest,
     CreatePublicLockRequest,
     CreatePublicLockResponse,
@@ -148,12 +157,17 @@ from app.schemas.models import (
     DietPlan,
     DietPlanActionResponse,
     DietPlansListResponse,
+    ExtendHydrationRequest,
     FinalArtifact,
     FollowUpSuggestion,
     GoalResponse,
     HandshakeRequest,
     HandshakeResponse,
     HealthResponse,
+    HydrationActionResponse,
+    HydrationAgentCommandRequest,
+    HydrationSnapshotResponse,
+    LogWaterRequest,
     LogWorkoutSetRequest,
     ManageCardResponse,
     MorningBriefing,
@@ -4650,3 +4664,150 @@ async def delete_movie_endpoint(
         {"profile": profile.model_dump(mode="json"), "movies": [m.model_dump(mode="json") for m in movies]},
     )
     return {"status": "deleted", "id": movie_id}
+
+
+# ---------- 9. Agentic Hydration / Drink Water Coach (/api/hydration/*) ----------
+
+
+@app.get("/api/hydration", response_model=HydrationSnapshotResponse)
+async def get_hydration_endpoint(
+    user: UserProfile = Depends(get_current_user),
+) -> HydrationSnapshotResponse:
+    return await build_hydration_snapshot(user.id)
+
+
+@app.post("/api/hydration/plan", response_model=HydrationActionResponse)
+async def create_hydration_plan_endpoint(
+    payload: CreateHydrationPlanRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> HydrationActionResponse:
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(status_code=402, detail="Out of token fuel — refill to build your hydration plan.")
+    lang = _req_lang(request, payload.lang, payload.prompt)
+    try:
+        plan, cal_count, reply = await generate_hydration_plan(
+            user.id,
+            prompt=payload.prompt,
+            weight_kg=payload.weight_kg,
+            height_cm=payload.height_cm,
+            age=payload.age,
+            activity_level=payload.activity_level,
+            health_conditions=payload.health_conditions,
+            wake_time=payload.wake_time,
+            sleep_time=payload.sleep_time,
+            schedule_span=payload.schedule_span,
+            attach_to_calendar=payload.attach_to_calendar,
+            timezone_name=payload.timezone,
+            lang=lang,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Hydration plan creation failed for user %s", user.id)
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"წყლის გეგმის შექმნა ვერ მოხერხდა ({str(exc)[:120]})."
+                if lang == "ka"
+                else f"Could not create hydration plan ({str(exc)[:120]})."
+            ),
+        )
+    snap = await build_hydration_snapshot(user.id)
+    return HydrationActionResponse(
+        plan=plan,
+        today_log=snap.today_log,
+        recent_logs=snap.recent_logs,
+        streak_days=snap.streak_days,
+        calendar_events_created=cal_count,
+        agent_reply=reply,
+    )
+
+
+@app.post("/api/hydration/extend", response_model=HydrationActionResponse)
+async def extend_hydration_endpoint(
+    payload: ExtendHydrationRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> HydrationActionResponse:
+    lang = _req_lang(request, payload.lang)
+    try:
+        plan, cal_count, reply = await extend_hydration_plan(
+            user.id,
+            mode=payload.mode,
+            attach_to_calendar=payload.attach_to_calendar,
+            lang=lang,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    snap = await build_hydration_snapshot(user.id)
+    return HydrationActionResponse(
+        plan=plan,
+        today_log=snap.today_log,
+        recent_logs=snap.recent_logs,
+        streak_days=snap.streak_days,
+        calendar_events_created=cal_count,
+        agent_reply=reply,
+    )
+
+
+@app.post("/api/hydration/log", response_model=HydrationSnapshotResponse)
+async def log_water_endpoint(
+    payload: LogWaterRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> HydrationSnapshotResponse:
+    return await log_water_intake(
+        user.id,
+        slot_id=payload.slot_id,
+        add_ml=payload.add_ml,
+        date_iso=payload.date_iso,
+    )
+
+
+@app.post("/api/hydration/agent", response_model=HydrationActionResponse)
+async def hydration_agent_command_endpoint(
+    payload: HydrationAgentCommandRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> HydrationActionResponse:
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(status_code=402, detail="Out of token fuel — refill to adjust your water schedule.")
+    lang = _req_lang(request, payload.lang, payload.instruction)
+    snap, cal_count, reply = await handle_hydration_agent_command(
+        user.id,
+        payload.instruction,
+        lang=lang,
+    )
+    return HydrationActionResponse(
+        plan=snap.plan,
+        today_log=snap.today_log,
+        recent_logs=snap.recent_logs,
+        streak_days=snap.streak_days,
+        calendar_events_created=cal_count,
+        agent_reply=reply,
+    )
+
+
+@app.patch("/api/hydration/reminders", response_model=HydrationSnapshotResponse)
+async def toggle_hydration_reminders_endpoint(
+    enabled: bool = True,
+    user: UserProfile = Depends(get_current_user),
+) -> HydrationSnapshotResponse:
+    plan = await db.get_hydration_plan(user.id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="No hydration plan found")
+    await db.update_hydration_plan_fields(user.id, push_reminders_enabled=enabled)
+    return await build_hydration_snapshot(user.id)
+
+
+@app.delete("/api/hydration/plan")
+async def delete_hydration_plan_endpoint(
+    user: UserProfile = Depends(get_current_user),
+) -> dict[str, str]:
+    plan = await db.get_hydration_plan(user.id)
+    if plan and plan.calendar_event_ids:
+        await detach_hydration_from_calendar(user.id, plan)
+    await db.delete_hydration_plan(user.id)
+    return {"status": "deleted"}

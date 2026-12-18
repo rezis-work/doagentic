@@ -194,6 +194,7 @@ export const translations = {
     movies_nav: 'Watch',
     movies_title: 'Cinema Concierge',
     movies_subtitle: 'AI learns what you truly love & curates real movies with posters, trailers & Movie Night calendar sync.',
+    water: 'Water',
 
     // Identity Menu
     private_session: 'Private Agent Session',
@@ -703,6 +704,7 @@ export const translations = {
     movies_nav: 'კინო',
     movies_title: 'კინო კონსიერჟი',
     movies_subtitle: 'AI სწავლობს შენს გემოვნებას და გირჩევს ფილმებს პოსტერებით, ტრეილერებით და კალენდარში ჩანიშვნით.',
+    water: 'წყალი',
 
     // Identity Menu
     private_session: 'პირადი აგენტის სესია',

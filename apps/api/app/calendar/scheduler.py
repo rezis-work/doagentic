@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.db.postgres import db
+from app.hydration.coach import run_hydration_reminder_tick
 from app.push.webpush import push_service
 
 logger = logging.getLogger("do-agentic.scheduler")
@@ -131,8 +132,9 @@ async def calendar_reminder_loop(stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         try:
             await run_reminder_tick()
+            await run_hydration_reminder_tick()
         except Exception:
-            logger.exception("Calendar reminder tick failed")
+            logger.exception("Calendar / Hydration reminder tick failed")
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=20.0)
         except asyncio.TimeoutError:
