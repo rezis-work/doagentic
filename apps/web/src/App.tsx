@@ -6,6 +6,7 @@ import {
   CalendarDays,
   CheckCircle2,
   Dumbbell,
+  Film,
   Flame,
   HardDrive,
   Loader2,
@@ -50,6 +51,7 @@ import { InstallPwaBanner } from './components/InstallPwaBanner'
 import { IntentBar } from './components/IntentBar'
 import { MemoryDrawer } from './components/MemoryDrawer'
 import { MissionWorkspace } from './components/MissionWorkspace'
+import { MoviesWorkspace } from './components/MoviesWorkspace'
 import { NotesWorkspace } from './components/NotesWorkspace'
 import { OutcomeDossier } from './components/OutcomeDossier'
 import { ProactiveHub } from './components/ProactiveHub'
@@ -107,6 +109,7 @@ function AuthenticatedApp() {
   const [fuelOpen, setFuelOpen] = useState(false)
   const [radarOpen, setRadarOpen] = useState(false)
   const [dietOpen, setDietOpen] = useState(false)
+  const [moviesOpen, setMoviesOpen] = useState(false)
   const [radarTab, setRadarTab] = useState<'watchers' | 'briefing' | 'bridges'>('watchers')
   const [notesOpen, setNotesOpen] = useState(() => {
     try {
@@ -652,6 +655,7 @@ function AuthenticatedApp() {
                 setCalendarOpen(false)
                 setNotesOpen(false)
                 setRadarOpen(false)
+                setMoviesOpen(false)
                 setDietOpen((v) => !v)
                 setMobileTab('stage')
               }}
@@ -671,6 +675,29 @@ function AuthenticatedApp() {
               )}
             </button>
 
+            {/* Cinema Concierge (Personalized Movies & Taste DNA) */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDossierId(null)
+                setCalendarOpen(false)
+                setNotesOpen(false)
+                setRadarOpen(false)
+                setDietOpen(false)
+                setMoviesOpen((v) => !v)
+                setMobileTab('stage')
+              }}
+              aria-label={t('movies_nav')}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition sm:px-3 ${
+                moviesOpen
+                  ? 'border-rose-400/50 bg-rose-500/20 text-rose-100'
+                  : 'border-white/[0.1] bg-white/[0.03] text-zinc-200 hover:border-rose-400/35 hover:text-rose-100'
+              }`}
+            >
+              <Film className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+              <span className="hidden sm:inline">{t('movies_nav')}</span>
+            </button>
+
             {/* Proactive Radar Hub (Watchers, Briefing, Bridges & Viral Lock) */}
             <button
               type="button"
@@ -679,6 +706,7 @@ function AuthenticatedApp() {
                 setCalendarOpen(false)
                 setNotesOpen(false)
                 setDietOpen(false)
+                setMoviesOpen(false)
                 setRadarTab('watchers')
                 setRadarOpen((v) => !v)
                 setMobileTab('stage')
@@ -707,6 +735,7 @@ function AuthenticatedApp() {
                 setCalendarOpen(false)
                 setRadarOpen(false)
                 setDietOpen(false)
+                setMoviesOpen(false)
                 const next = !notesOpen
                 setNotesOpen(next)
                 setMobileTab('stage')
@@ -735,6 +764,7 @@ function AuthenticatedApp() {
                 setNotesOpen(false)
                 setRadarOpen(false)
                 setDietOpen(false)
+                setMoviesOpen(false)
                 const next = !calendarOpen
                 setCalendarOpen(next)
                 setMobileTab(next ? 'calendar' : 'stage')
@@ -939,8 +969,15 @@ function AuthenticatedApp() {
 
         {/* Main Living Stage Grid */}
         <main className="mt-5 grid grid-cols-1 gap-5 sm:mt-6 sm:gap-6 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_330px]">
-          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab === 'handled' && !selectedDossier && !calendarOpen && !notesOpen && !radarOpen && !dietOpen ? 'hidden lg:block' : ''}`}>
-            {dietOpen ? (
+          <section className={`min-w-0 space-y-5 sm:space-y-6 ${mobileTab === 'handled' && !selectedDossier && !calendarOpen && !notesOpen && !radarOpen && !dietOpen && !moviesOpen ? 'hidden lg:block' : ''}`}>
+            {moviesOpen ? (
+              <MoviesWorkspace
+                onClose={() => {
+                  setMoviesOpen(false)
+                  setMobileTab('stage')
+                }}
+              />
+            ) : dietOpen ? (
               <BodyStudio
                 dietPlans={dietPlans}
                 workoutPlans={workoutPlans}
@@ -1276,6 +1313,7 @@ function AuthenticatedApp() {
                 setMobileTab('stage')
                 setCalendarOpen(false)
                 setNotesOpen(false)
+                setMoviesOpen(false)
                 setActiveDossierId(null)
                 await handleDropIntent(spoken, 'prep', [])
               }}
@@ -1294,10 +1332,11 @@ function AuthenticatedApp() {
               setNotesOpen(false)
               setRadarOpen(false)
               setDietOpen(false)
+              setMoviesOpen(false)
               setMobileTab('handled')
             }}
             className={`relative flex min-w-0 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
-              mobileTab === 'handled' && !calendarOpen && !notesOpen && !radarOpen && !dietOpen
+              mobileTab === 'handled' && !calendarOpen && !notesOpen && !radarOpen && !dietOpen && !moviesOpen
                 ? 'bg-emerald-400/12 text-emerald-200'
                 : 'text-zinc-400'
             }`}

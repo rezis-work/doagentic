@@ -1602,6 +1602,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/movies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Movies Snapshot */
+        get: operations["get_movies_snapshot_api_movies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/movies/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Movies Endpoint */
+        get: operations["search_movies_endpoint_api_movies_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/movies/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Suggest Movies Endpoint */
+        post: operations["suggest_movies_endpoint_api_movies_suggest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/movies/favorites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Favorite Movie Endpoint */
+        post: operations["add_favorite_movie_endpoint_api_movies_favorites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/movies/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Movie Profile Endpoint */
+        patch: operations["update_movie_profile_endpoint_api_movies_profile_patch"];
+        trace?: never;
+    };
+    "/api/movies/{movie_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Movie Endpoint */
+        delete: operations["delete_movie_endpoint_api_movies__movie_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Movie Endpoint */
+        patch: operations["update_movie_endpoint_api_movies__movie_id__patch"];
+        trace?: never;
+    };
+    "/api/movies/{movie_id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Schedule Movie Night Endpoint */
+        post: operations["schedule_movie_night_endpoint_api_movies__movie_id__schedule_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1671,6 +1791,46 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** AddFavoriteMovieRequest */
+        AddFavoriteMovieRequest: {
+            /** Title */
+            title: string;
+            /** Imdb Id */
+            imdb_id?: string | null;
+            /**
+             * Media Type
+             * @default movie
+             * @enum {string}
+             */
+            media_type: "movie" | "series";
+            /** Year */
+            year?: number | null;
+            /** Poster Url */
+            poster_url?: string | null;
+            /**
+             * Status
+             * @default watched
+             * @enum {string}
+             */
+            status: "suggested" | "watchlist" | "watched" | "dismissed";
+            /**
+             * Reaction
+             * @default loved
+             * @enum {string}
+             */
+            reaction: "none" | "loved" | "liked" | "disliked";
+            /**
+             * User Note
+             * @default
+             */
+            user_note: string;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
         };
         /** AdminLoginRequest */
         AdminLoginRequest: {
@@ -3081,6 +3241,166 @@ export interface components {
              */
             created_at: string;
         };
+        /** MovieItem */
+        MovieItem: {
+            /** Id */
+            id: string;
+            /** Imdb Id */
+            imdb_id?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Media Type
+             * @default movie
+             * @enum {string}
+             */
+            media_type: "movie" | "series";
+            /** Year */
+            year?: number | null;
+            /** Runtime Mins */
+            runtime_mins?: number | null;
+            /** Imdb Rating */
+            imdb_rating?: number | null;
+            /** Genres */
+            genres?: string[];
+            /**
+             * Director
+             * @default
+             */
+            director: string;
+            /** Cast */
+            cast?: string[];
+            /**
+             * Poster Url
+             * @default
+             */
+            poster_url: string;
+            /**
+             * Trailer Url
+             * @default
+             */
+            trailer_url: string;
+            /**
+             * Imdb Url
+             * @default
+             */
+            imdb_url: string;
+            /**
+             * Watch Url
+             * @default
+             */
+            watch_url: string;
+            /**
+             * Overview
+             * @default
+             */
+            overview: string;
+            /**
+             * Why For You
+             * @default
+             */
+            why_for_you: string;
+            /**
+             * Match Score
+             * @default 88
+             */
+            match_score: number;
+            /**
+             * Status
+             * @default suggested
+             * @enum {string}
+             */
+            status: "suggested" | "watchlist" | "watched" | "dismissed";
+            /**
+             * Reaction
+             * @default none
+             * @enum {string}
+             */
+            reaction: "none" | "loved" | "liked" | "disliked";
+            /**
+             * User Note
+             * @default
+             */
+            user_note: string;
+            /** Calendar Event Id */
+            calendar_event_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** MovieSearchResponse */
+        MovieSearchResponse: {
+            /** Results */
+            results?: components["schemas"]["MovieSearchResult"][];
+        };
+        /** MovieSearchResult */
+        MovieSearchResult: {
+            /** Imdb Id */
+            imdb_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Media Type
+             * @default movie
+             * @enum {string}
+             */
+            media_type: "movie" | "series";
+            /** Year */
+            year?: number | null;
+            /**
+             * Poster Url
+             * @default
+             */
+            poster_url: string;
+            /**
+             * Cast Summary
+             * @default
+             */
+            cast_summary: string;
+            /**
+             * Imdb Url
+             * @default
+             */
+            imdb_url: string;
+        };
+        /** MovieTasteProfile */
+        MovieTasteProfile: {
+            /** Favorite Genres */
+            favorite_genres?: string[];
+            /** Disliked Genres */
+            disliked_genres?: string[];
+            /** Favorite Directors */
+            favorite_directors?: string[];
+            /** Preferred Languages */
+            preferred_languages?: string[];
+            /** Preferred Moods */
+            preferred_moods?: string[];
+            /**
+             * Taste Summary
+             * @default
+             */
+            taste_summary: string;
+            /**
+             * Taste Notes
+             * @default
+             */
+            taste_notes: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** MoviesSnapshotResponse */
+        MoviesSnapshotResponse: {
+            profile: components["schemas"]["MovieTasteProfile"];
+            /** Movies */
+            movies?: components["schemas"]["MovieItem"][];
+        };
         /** NoteChecklistItem */
         NoteChecklistItem: {
             /** Id */
@@ -3569,6 +3889,34 @@ export interface components {
             /** Last Renewal Error */
             last_renewal_error?: string | null;
         };
+        /** ScheduleMovieNightRequest */
+        ScheduleMovieNightRequest: {
+            /** Date Iso */
+            date_iso?: string | null;
+            /**
+             * Time Local
+             * @default 21:00
+             */
+            time_local: string;
+            /** Timezone */
+            timezone?: string | null;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** ScheduleMovieNightResponse */
+        ScheduleMovieNightResponse: {
+            movie: components["schemas"]["MovieItem"];
+            calendar_event: components["schemas"]["CalendarEvent"];
+            /**
+             * Agent Reply
+             * @default
+             */
+            agent_reply: string;
+        };
         /** SnapEquipmentResponse */
         SnapEquipmentResponse: {
             /**
@@ -3645,6 +3993,42 @@ export interface components {
              * @enum {string}
              */
             storage_mode: "tigris" | "local";
+        };
+        /** SuggestMoviesRequest */
+        SuggestMoviesRequest: {
+            /**
+             * Prompt
+             * @default
+             */
+            prompt: string;
+            /**
+             * Media Type
+             * @default any
+             * @enum {string}
+             */
+            media_type: "any" | "movie" | "series";
+            /**
+             * Count
+             * @default 5
+             */
+            count: number;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
+        };
+        /** SuggestMoviesResponse */
+        SuggestMoviesResponse: {
+            /** Suggestions */
+            suggestions?: components["schemas"]["MovieItem"][];
+            profile: components["schemas"]["MovieTasteProfile"];
+            /**
+             * Agent Reply
+             * @default
+             */
+            agent_reply: string;
         };
         /** TelegramLinkCodeResponse */
         TelegramLinkCodeResponse: {
@@ -3838,6 +4222,28 @@ export interface components {
             push_enabled?: boolean | null;
             /** Agent Note */
             agent_note?: string | null;
+        };
+        /** UpdateMovieProfileRequest */
+        UpdateMovieProfileRequest: {
+            /** Favorite Genres */
+            favorite_genres?: string[] | null;
+            /** Disliked Genres */
+            disliked_genres?: string[] | null;
+            /** Favorite Directors */
+            favorite_directors?: string[] | null;
+            /** Preferred Languages */
+            preferred_languages?: string[] | null;
+            /** Taste Notes */
+            taste_notes?: string | null;
+        };
+        /** UpdateMovieRequest */
+        UpdateMovieRequest: {
+            /** Status */
+            status?: ("suggested" | "watchlist" | "watched" | "dismissed") | null;
+            /** Reaction */
+            reaction?: ("none" | "loved" | "liked" | "disliked") | null;
+            /** User Note */
+            user_note?: string | null;
         };
         /** UpdateNoteRequest */
         UpdateNoteRequest: {
@@ -7261,6 +7667,259 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_movies_snapshot_api_movies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoviesSnapshotResponse"];
+                };
+            };
+        };
+    };
+    search_movies_endpoint_api_movies_search_get: {
+        parameters: {
+            query?: {
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovieSearchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_movies_endpoint_api_movies_suggest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestMoviesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestMoviesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_favorite_movie_endpoint_api_movies_favorites_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddFavoriteMovieRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoviesSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_movie_profile_endpoint_api_movies_profile_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMovieProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovieTasteProfile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_movie_endpoint_api_movies__movie_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                movie_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_movie_endpoint_api_movies__movie_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                movie_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMovieRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoviesSnapshotResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    schedule_movie_night_endpoint_api_movies__movie_id__schedule_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                movie_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleMovieNightRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleMovieNightResponse"];
                 };
             };
             /** @description Validation Error */

@@ -1141,5 +1141,120 @@ class AdminUpdateUserRequest(BaseModel):
     auto_renew_enabled: bool | None = None
 
 
+# ---------- Agentic Cinema / Personalized Movie Concierge ----------
+
+MovieMediaType = Literal["movie", "series"]
+MovieStatus = Literal["suggested", "watchlist", "watched", "dismissed"]
+MovieReaction = Literal["none", "loved", "liked", "disliked"]
+
+
+class MovieItem(BaseModel):
+    id: str
+    imdb_id: str | None = None
+    title: str
+    media_type: MovieMediaType = "movie"
+    year: int | None = None
+    runtime_mins: int | None = None
+    imdb_rating: float | None = None
+    genres: list[str] = Field(default_factory=list)
+    director: str = ""
+    cast: list[str] = Field(default_factory=list)
+    poster_url: str = ""
+    trailer_url: str = ""
+    imdb_url: str = ""
+    watch_url: str = ""
+    overview: str = ""
+    why_for_you: str = ""
+    match_score: int = 88
+    status: MovieStatus = "suggested"
+    reaction: MovieReaction = "none"
+    user_note: str = ""
+    calendar_event_id: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class MovieTasteProfile(BaseModel):
+    favorite_genres: list[str] = Field(default_factory=list)
+    disliked_genres: list[str] = Field(default_factory=list)
+    favorite_directors: list[str] = Field(default_factory=list)
+    preferred_languages: list[str] = Field(default_factory=list)
+    preferred_moods: list[str] = Field(default_factory=list)
+    taste_summary: str = ""
+    taste_notes: str = ""
+    updated_at: datetime | None = None
+
+
+class MovieSearchResult(BaseModel):
+    imdb_id: str
+    title: str
+    media_type: MovieMediaType = "movie"
+    year: int | None = None
+    poster_url: str = ""
+    cast_summary: str = ""
+    imdb_url: str = ""
+
+
+class MovieSearchResponse(BaseModel):
+    results: list[MovieSearchResult] = Field(default_factory=list)
+
+
+class MoviesSnapshotResponse(BaseModel):
+    profile: MovieTasteProfile
+    movies: list[MovieItem] = Field(default_factory=list)
+
+
+class SuggestMoviesRequest(BaseModel):
+    prompt: str = Field(default="", max_length=600)
+    media_type: Literal["any", "movie", "series"] = "any"
+    count: int = Field(default=5, ge=3, le=8)
+    lang: LangCode = "en"
+
+
+class SuggestMoviesResponse(BaseModel):
+    suggestions: list[MovieItem] = Field(default_factory=list)
+    profile: MovieTasteProfile
+    agent_reply: str = ""
+
+
+class AddFavoriteMovieRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    imdb_id: str | None = Field(default=None, max_length=32)
+    media_type: MovieMediaType = "movie"
+    year: int | None = None
+    poster_url: str | None = None
+    status: MovieStatus = "watched"
+    reaction: MovieReaction = "loved"
+    user_note: str = Field(default="", max_length=400)
+    lang: LangCode = "en"
+
+
+class UpdateMovieRequest(BaseModel):
+    status: MovieStatus | None = None
+    reaction: MovieReaction | None = None
+    user_note: str | None = Field(default=None, max_length=400)
+
+
+class UpdateMovieProfileRequest(BaseModel):
+    favorite_genres: list[str] | None = None
+    disliked_genres: list[str] | None = None
+    favorite_directors: list[str] | None = None
+    preferred_languages: list[str] | None = None
+    taste_notes: str | None = Field(default=None, max_length=1000)
+
+
+class ScheduleMovieNightRequest(BaseModel):
+    date_iso: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    time_local: str = Field(default="21:00", pattern=r"^\d{2}:\d{2}$")
+    timezone: str | None = None
+    lang: LangCode = "en"
+
+
+class ScheduleMovieNightResponse(BaseModel):
+    movie: MovieItem
+    calendar_event: CalendarEvent
+    agent_reply: str = ""
+
+
 StageSnapshotResponse.model_rebuild()
 PublicShareResponse.model_rebuild()

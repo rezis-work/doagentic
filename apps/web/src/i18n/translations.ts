@@ -191,6 +191,9 @@ export const translations = {
     no_saved_card_hint: 'Save your card on your first BOG payment for 1-click refills & auto-renewal.',
     active_ai_engine: 'Active AI Engine',
     upgrade_model_hint: 'Free runs GPT-6 Luna · Upgrade to unlock Terra, Sol & flagship GPT-6.3 Astra',
+    movies_nav: 'Watch',
+    movies_title: 'Cinema Concierge',
+    movies_subtitle: 'AI learns what you truly love & curates real movies with posters, trailers & Movie Night calendar sync.',
 
     // Identity Menu
     private_session: 'Private Agent Session',
@@ -697,6 +700,9 @@ export const translations = {
     no_saved_card_hint: 'პირველ BOG გადახდაზე შეინახე ბარათი 1-დაჭერით შევსებისა და ავტო-განახლებისთვის.',
     active_ai_engine: 'აქტიური AI ძრავა',
     upgrade_model_hint: 'უფასო მუშაობს GPT-6 Luna-ზე · განახლებით იხსნება Terra, Sol და ფლაგმანი GPT-6.3 Astra',
+    movies_nav: 'კინო',
+    movies_title: 'კინო კონსიერჟი',
+    movies_subtitle: 'AI სწავლობს შენს გემოვნებას და გირჩევს ფილმებს პოსტერებით, ტრეილერებით და კალენდარში ჩანიშვნით.',
 
     // Identity Menu
     private_session: 'პირადი აგენტის სესია',

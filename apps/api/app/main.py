@@ -76,6 +76,13 @@ from app.diet.planner import (
 )
 from app.events.bus import event_bus
 from app.integrations.telegram import handle_telegram_update, telegram_webhook_secret
+from app.movies.concierge import (
+    add_favorite_movie,
+    learn_from_movie_reaction,
+    schedule_movie_night,
+    search_movies_live,
+    suggest_personalized_movies,
+)
 from app.notes.beautifier import beautify_quick_note
 from app.proactive.engine import (
     check_watcher_live,
@@ -103,6 +110,7 @@ from app.workout.planner import (
 )
 from app.schemas.models import (
     ActionButton,
+    AddFavoriteMovieRequest,
     AdminLoginRequest,
     AdminLoginResponse,
     AdminUpdateUserRequest,
@@ -149,6 +157,10 @@ from app.schemas.models import (
     LogWorkoutSetRequest,
     ManageCardResponse,
     MorningBriefing,
+    MovieItem,
+    MovieSearchResponse,
+    MoviesSnapshotResponse,
+    MovieTasteProfile,
     NotesListResponse,
     PaymentOrderSummary,
     PromptKnockRequest,
@@ -168,10 +180,14 @@ from app.schemas.models import (
     QuickNote,
     RotateCodeRequest,
     RotateCodeResponse,
+    ScheduleMovieNightRequest,
+    ScheduleMovieNightResponse,
     SnapEquipmentResponse,
     SnapResultResponse,
     SpeakRequest,
     StageSnapshotResponse,
+    SuggestMoviesRequest,
+    SuggestMoviesResponse,
     TelegramLinkCodeResponse,
     TelegramStatusResponse,
     TokenWallet,
@@ -181,6 +197,8 @@ from app.schemas.models import (
     UpdateBriefingPrefsRequest,
     UpdateCalendarEventRequest,
     UpdateCalendarPrefsRequest,
+    UpdateMovieProfileRequest,
+    UpdateMovieRequest,
     UpdateNoteRequest,
     UpdateSecretPromptRequest,
     UpdateSecretPromptResponse,
@@ -4461,3 +4479,174 @@ async def admin_activity(
     _admin: dict[str, Any] = Depends(require_admin),
 ) -> dict[str, Any]:
     return await get_admin_live_activity(limit=limit)
+
+
+# ---------- 8. Agentic Cinema / Personalized Movie Concierge (/api/movies/*) ----------
+
+
+@app.get("/api/movies", response_model=MoviesSnapshotResponse)
+async def get_movies_snapshot(user: UserProfile = Depends(get_current_user)) -> MoviesSnapshotResponse:
+    profile = await db.get_or_create_movie_profile(user.id)
+    movies = await db.list_user_movies(user.id)
+    return MoviesSnapshotResponse(profile=profile, movies=movies)
+
+
+@app.get("/api/movies/search", response_model=MovieSearchResponse)
+async def search_movies_endpoint(
+    q: str = "",
+    _user: UserProfile = Depends(get_current_user),
+) -> MovieSearchResponse:
+    results = await search_movies_live(q, limit=8)
+    return MovieSearchResponse(results=results)
+
+
+@app.post("/api/movies/suggest", response_model=SuggestMoviesResponse)
+async def suggest_movies_endpoint(
+    payload: SuggestMoviesRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> SuggestMoviesResponse:
+    wallet = await db.get_token_wallet(user.id)
+    if wallet.tokens_remaining <= 0:
+        raise HTTPException(status_code=402, detail="Out of token fuel — refill to get movie suggestions.")
+    lang = _req_lang(request, payload.lang, payload.prompt)
+    try:
+        items, profile, reply = await suggest_personalized_movies(
+            user.id,
+            prompt=payload.prompt,
+            media_type=payload.media_type,
+            count=payload.count,
+            lang=lang,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Movie suggestion failed for user %s", user.id)
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"ფილმების შერჩევა ვერ მოხერხდა ({str(exc)[:120]}). სცადე კიდევ ერთხელ."
+                if lang == "ka"
+                else f"Could not curate movie picks ({str(exc)[:120]}). Please try again."
+            ),
+        )
+    return SuggestMoviesResponse(suggestions=items, profile=profile, agent_reply=reply)
+
+
+@app.post("/api/movies/favorites", response_model=MoviesSnapshotResponse)
+async def add_favorite_movie_endpoint(
+    payload: AddFavoriteMovieRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> MoviesSnapshotResponse:
+    await add_favorite_movie(
+        user.id,
+        title=payload.title,
+        imdb_id=payload.imdb_id,
+        media_type=payload.media_type,
+        year=payload.year,
+        poster_url=payload.poster_url,
+        status=payload.status,
+        reaction=payload.reaction,
+        user_note=payload.user_note,
+    )
+    profile = await db.get_or_create_movie_profile(user.id)
+    movies = await db.list_user_movies(user.id)
+    return MoviesSnapshotResponse(profile=profile, movies=movies)
+
+
+@app.patch("/api/movies/profile", response_model=MovieTasteProfile)
+async def update_movie_profile_endpoint(
+    payload: UpdateMovieProfileRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> MovieTasteProfile:
+    profile = await db.update_movie_profile(
+        user.id,
+        favorite_genres=payload.favorite_genres,
+        disliked_genres=payload.disliked_genres,
+        favorite_directors=payload.favorite_directors,
+        preferred_languages=payload.preferred_languages,
+        taste_notes=payload.taste_notes,
+    )
+    movies = await db.list_user_movies(user.id)
+    await event_bus.publish(
+        user.id,
+        "movies.updated",
+        {"profile": profile.model_dump(mode="json"), "movies": [m.model_dump(mode="json") for m in movies]},
+    )
+    return profile
+
+
+@app.patch("/api/movies/{movie_id}", response_model=MoviesSnapshotResponse)
+async def update_movie_endpoint(
+    movie_id: str,
+    payload: UpdateMovieRequest,
+    user: UserProfile = Depends(get_current_user),
+) -> MoviesSnapshotResponse:
+    existing = await db.get_user_movie(movie_id, user.id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Movie not found")
+    prev_rx = existing.reaction
+
+    next_status = payload.status
+    if next_status is None and payload.reaction is not None:
+        if payload.reaction in ("loved", "liked") and existing.status == "suggested":
+            next_status = "watched"
+        elif payload.reaction == "disliked":
+            next_status = "dismissed"
+
+    updated = await db.update_user_movie(
+        movie_id,
+        user.id,
+        status=next_status,
+        reaction=payload.reaction,
+        user_note=payload.user_note,
+    )
+    assert updated is not None
+    profile = await learn_from_movie_reaction(user.id, updated, previous_reaction=prev_rx)
+    movies = await db.list_user_movies(user.id)
+    await event_bus.publish(
+        user.id,
+        "movies.updated",
+        {"profile": profile.model_dump(mode="json"), "movies": [m.model_dump(mode="json") for m in movies]},
+    )
+    return MoviesSnapshotResponse(profile=profile, movies=movies)
+
+
+@app.post("/api/movies/{movie_id}/schedule", response_model=ScheduleMovieNightResponse)
+async def schedule_movie_night_endpoint(
+    movie_id: str,
+    payload: ScheduleMovieNightRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> ScheduleMovieNightResponse:
+    movie = await db.get_user_movie(movie_id, user.id)
+    if not movie:
+        raise HTTPException(status_code=404, detail="Movie not found")
+    lang = _req_lang(request, payload.lang)
+    updated, ev, reply = await schedule_movie_night(
+        user.id,
+        movie,
+        date_iso=payload.date_iso,
+        time_local=payload.time_local,
+        timezone_name=payload.timezone,
+        lang=lang,
+    )
+    return ScheduleMovieNightResponse(movie=updated, calendar_event=ev, agent_reply=reply)
+
+
+@app.delete("/api/movies/{movie_id}")
+async def delete_movie_endpoint(
+    movie_id: str,
+    user: UserProfile = Depends(get_current_user),
+) -> dict[str, str]:
+    ok = await db.delete_user_movie(movie_id, user.id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Movie not found")
+    profile = await db.get_or_create_movie_profile(user.id)
+    movies = await db.list_user_movies(user.id)
+    await event_bus.publish(
+        user.id,
+        "movies.updated",
+        {"profile": profile.model_dump(mode="json"), "movies": [m.model_dump(mode="json") for m in movies]},
+    )
+    return {"status": "deleted", "id": movie_id}

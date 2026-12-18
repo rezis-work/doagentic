@@ -42,6 +42,12 @@ export type UpdateCalendarPrefs = components['schemas']['UpdateCalendarPrefsRequ
 export type PushStatus = components['schemas']['PushStatusResponse']
 export type PushTestResponse = components['schemas']['PushTestResponse']
 export type QuickNote = components['schemas']['QuickNote']
+export type MovieItem = components['schemas']['MovieItem']
+export type MovieTasteProfile = components['schemas']['MovieTasteProfile']
+export type MovieSearchResult = components['schemas']['MovieSearchResult']
+export type MoviesSnapshot = components['schemas']['MoviesSnapshotResponse']
+export type SuggestMoviesResponse = components['schemas']['SuggestMoviesResponse']
+export type ScheduleMovieNightResponse = components['schemas']['ScheduleMovieNightResponse']
 export type NoteChecklistItem = components['schemas']['NoteChecklistItem']
 export type NoteCategory = QuickNote['category']
 export type NoteAccent = QuickNote['accent_color']
@@ -772,6 +778,83 @@ export const api = {
       `/api/workout-plans/${planId}?remove_calendar_events=${removeCalendarEvents ? 'true' : 'false'}`,
       { method: 'DELETE' },
     ),
+
+  // Agentic Cinema / Personalized Movie Concierge
+  getMovies: () => request<MoviesSnapshot>('/api/movies'),
+
+  searchMovies: (q: string) =>
+    request<{ results: MovieSearchResult[] }>(`/api/movies/search?q=${encodeURIComponent(q)}`),
+
+  suggestMovies: (payload: {
+    prompt?: string
+    media_type?: 'any' | 'movie' | 'series'
+    count?: number
+  }) =>
+    request<SuggestMoviesResponse>('/api/movies/suggest', {
+      method: 'POST',
+      body: JSON.stringify({
+        prompt: payload.prompt || '',
+        media_type: payload.media_type || 'any',
+        count: payload.count ?? 5,
+        lang: getStoredLang(),
+      }),
+    }),
+
+  addFavoriteMovie: (payload: {
+    title: string
+    imdb_id?: string | null
+    media_type?: 'movie' | 'series'
+    year?: number | null
+    poster_url?: string | null
+    status?: 'suggested' | 'watchlist' | 'watched' | 'dismissed'
+    reaction?: 'none' | 'loved' | 'liked' | 'disliked'
+    user_note?: string
+  }) =>
+    request<MoviesSnapshot>('/api/movies/favorites', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, lang: getStoredLang() }),
+    }),
+
+  updateMovie: (
+    movieId: string,
+    payload: {
+      status?: 'suggested' | 'watchlist' | 'watched' | 'dismissed'
+      reaction?: 'none' | 'loved' | 'liked' | 'disliked'
+      user_note?: string
+    },
+  ) =>
+    request<MoviesSnapshot>(`/api/movies/${movieId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  scheduleMovieNight: (movieId: string, opts?: { date_iso?: string; time_local?: string }) =>
+    request<ScheduleMovieNightResponse>(`/api/movies/${movieId}/schedule`, {
+      method: 'POST',
+      body: JSON.stringify({
+        date_iso: opts?.date_iso || null,
+        time_local: opts?.time_local || '21:00',
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Tbilisi',
+        lang: getStoredLang(),
+      }),
+    }),
+
+  updateMovieProfile: (payload: {
+    favorite_genres?: string[]
+    disliked_genres?: string[]
+    favorite_directors?: string[]
+    preferred_languages?: string[]
+    taste_notes?: string
+  }) =>
+    request<MovieTasteProfile>('/api/movies/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteMovie: (movieId: string) =>
+    request<{ status: string; id: string }>(`/api/movies/${movieId}`, {
+      method: 'DELETE',
+    }),
 
   // Growth & Viral: "Try to Crack My AI Lock" Game
   createPublicLock: (payload: {

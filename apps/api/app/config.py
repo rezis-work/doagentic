@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     openai_embedding_model: str = "text-embedding-3-small"
 
     tavily_api_key: str = ""
+    tmdb_api_key: str = ""
 
     database_url: str = "postgresql://do_agentic:do_agentic_dev@localhost:5455/do_agentic"
     redis_url: str = ""

@@ -29,6 +29,8 @@ from app.schemas.models import (
     MemoryItem,
     MissionState,
     MorningBriefing,
+    MovieItem,
+    MovieTasteProfile,
     NoteAccent,
     NoteCategory,
     NoteChecklistItem,
@@ -562,6 +564,59 @@ class Database:
             )
             await conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_workout_plans_user_updated ON workout_plans (user_id, updated_at DESC);"
+            )
+
+            # Agentic Cinema / Personalized Movie Concierge (Taste DNA + Library + Recommendations)
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_movie_profile (
+                    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    favorite_genres TEXT[] NOT NULL DEFAULT '{}',
+                    disliked_genres TEXT[] NOT NULL DEFAULT '{}',
+                    favorite_directors TEXT[] NOT NULL DEFAULT '{}',
+                    preferred_languages TEXT[] NOT NULL DEFAULT '{}',
+                    preferred_moods TEXT[] NOT NULL DEFAULT '{}',
+                    taste_summary TEXT NOT NULL DEFAULT '',
+                    taste_notes TEXT NOT NULL DEFAULT '',
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_movies (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    imdb_id TEXT,
+                    title TEXT NOT NULL,
+                    media_type TEXT NOT NULL DEFAULT 'movie',
+                    year INT,
+                    runtime_mins INT,
+                    imdb_rating REAL,
+                    genres TEXT[] NOT NULL DEFAULT '{}',
+                    director TEXT NOT NULL DEFAULT '',
+                    cast_list TEXT[] NOT NULL DEFAULT '{}',
+                    poster_url TEXT NOT NULL DEFAULT '',
+                    trailer_url TEXT NOT NULL DEFAULT '',
+                    imdb_url TEXT NOT NULL DEFAULT '',
+                    watch_url TEXT NOT NULL DEFAULT '',
+                    overview TEXT NOT NULL DEFAULT '',
+                    why_for_you TEXT NOT NULL DEFAULT '',
+                    match_score INT NOT NULL DEFAULT 88,
+                    status TEXT NOT NULL DEFAULT 'suggested',
+                    reaction TEXT NOT NULL DEFAULT 'none',
+                    user_note TEXT NOT NULL DEFAULT '',
+                    calendar_event_id TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_user_movies_user_updated ON user_movies (user_id, updated_at DESC);"
+            )
+            await conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_user_movies_user_imdb ON user_movies (user_id, imdb_id) WHERE imdb_id IS NOT NULL;"
             )
 
     # ---------- Users & Sessions ----------
@@ -3170,6 +3225,326 @@ class Database:
             cur = await conn.execute(
                 "DELETE FROM workout_plans WHERE id = %s AND user_id = %s;",
                 (plan_id, user_id),
+            )
+            return cur.rowcount > 0
+
+    # ---------- Agentic Cinema / Movie Concierge ----------
+
+    @staticmethod
+    def _row_to_movie_profile(row: dict[str, Any]) -> MovieTasteProfile:
+        return MovieTasteProfile(
+            favorite_genres=list(row.get("favorite_genres") or []),
+            disliked_genres=list(row.get("disliked_genres") or []),
+            favorite_directors=list(row.get("favorite_directors") or []),
+            preferred_languages=list(row.get("preferred_languages") or []),
+            preferred_moods=list(row.get("preferred_moods") or []),
+            taste_summary=str(row.get("taste_summary") or ""),
+            taste_notes=str(row.get("taste_notes") or ""),
+            updated_at=row.get("updated_at"),
+        )
+
+    @staticmethod
+    def _row_to_movie_item(row: dict[str, Any]) -> MovieItem:
+        mt = str(row.get("media_type") or "movie")
+        st = str(row.get("status") or "suggested")
+        rx = str(row.get("reaction") or "none")
+        return MovieItem(
+            id=str(row["id"]),
+            imdb_id=row.get("imdb_id"),
+            title=str(row["title"]),
+            media_type="series" if mt == "series" else "movie",
+            year=int(row["year"]) if row.get("year") is not None else None,
+            runtime_mins=int(row["runtime_mins"]) if row.get("runtime_mins") is not None else None,
+            imdb_rating=round(float(row["imdb_rating"]), 1) if row.get("imdb_rating") is not None else None,
+            genres=list(row.get("genres") or []),
+            director=str(row.get("director") or ""),
+            cast=list(row.get("cast_list") or []),
+            poster_url=str(row.get("poster_url") or ""),
+            trailer_url=str(row.get("trailer_url") or ""),
+            imdb_url=str(row.get("imdb_url") or ""),
+            watch_url=str(row.get("watch_url") or ""),
+            overview=str(row.get("overview") or ""),
+            why_for_you=str(row.get("why_for_you") or ""),
+            match_score=int(row.get("match_score") or 88),
+            status=st if st in ("suggested", "watchlist", "watched", "dismissed") else "suggested",  # type: ignore[arg-type]
+            reaction=rx if rx in ("none", "loved", "liked", "disliked") else "none",  # type: ignore[arg-type]
+            user_note=str(row.get("user_note") or ""),
+            calendar_event_id=row.get("calendar_event_id"),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    async def get_or_create_movie_profile(self, user_id: str) -> MovieTasteProfile:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO user_movie_profile (user_id) VALUES (%s) ON CONFLICT (user_id) DO NOTHING;",
+                (user_id,),
+            )
+            cur = await conn.execute("SELECT * FROM user_movie_profile WHERE user_id = %s;", (user_id,))
+            row = await cur.fetchone()
+        assert row is not None
+        return self._row_to_movie_profile(row)
+
+    async def update_movie_profile(
+        self,
+        user_id: str,
+        *,
+        favorite_genres: list[str] | None = None,
+        disliked_genres: list[str] | None = None,
+        favorite_directors: list[str] | None = None,
+        preferred_languages: list[str] | None = None,
+        preferred_moods: list[str] | None = None,
+        taste_summary: str | None = None,
+        taste_notes: str | None = None,
+    ) -> MovieTasteProfile:
+        await self.get_or_create_movie_profile(user_id)
+        assert self.pool is not None
+        fields: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+        if favorite_genres is not None:
+            fields.append("favorite_genres = %s")
+            params.append(favorite_genres[:16])
+        if disliked_genres is not None:
+            fields.append("disliked_genres = %s")
+            params.append(disliked_genres[:12])
+        if favorite_directors is not None:
+            fields.append("favorite_directors = %s")
+            params.append(favorite_directors[:14])
+        if preferred_languages is not None:
+            fields.append("preferred_languages = %s")
+            params.append(preferred_languages[:8])
+        if preferred_moods is not None:
+            fields.append("preferred_moods = %s")
+            params.append(preferred_moods[:10])
+        if taste_summary is not None:
+            fields.append("taste_summary = %s")
+            params.append(taste_summary[:600])
+        if taste_notes is not None:
+            fields.append("taste_notes = %s")
+            params.append(taste_notes[:1000])
+        params.append(user_id)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE user_movie_profile SET {', '.join(fields)} WHERE user_id = %s RETURNING *;",
+                tuple(params),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return self._row_to_movie_profile(row)
+
+    async def list_user_movies(self, user_id: str, limit: int = 120) -> list[MovieItem]:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM user_movies WHERE user_id = %s ORDER BY updated_at DESC LIMIT %s;",
+                (user_id, limit),
+            )
+            rows = await cur.fetchall()
+        return [self._row_to_movie_item(r) for r in rows]
+
+    async def get_user_movie(self, movie_id: str, user_id: str) -> MovieItem | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM user_movies WHERE id = %s AND user_id = %s;",
+                (movie_id, user_id),
+            )
+            row = await cur.fetchone()
+        return self._row_to_movie_item(row) if row else None
+
+    async def upsert_user_movie(
+        self,
+        user_id: str,
+        *,
+        title: str,
+        imdb_id: str | None = None,
+        media_type: str = "movie",
+        year: int | None = None,
+        runtime_mins: int | None = None,
+        imdb_rating: float | None = None,
+        genres: list[str] | None = None,
+        director: str = "",
+        cast: list[str] | None = None,
+        poster_url: str = "",
+        trailer_url: str = "",
+        imdb_url: str = "",
+        watch_url: str = "",
+        overview: str = "",
+        why_for_you: str = "",
+        match_score: int = 88,
+        status: str = "suggested",
+        reaction: str = "none",
+        user_note: str = "",
+    ) -> MovieItem:
+        assert self.pool is not None
+        clean_imdb = (imdb_id or "").strip() or None
+        movie_id = f"mov_{uuid.uuid4().hex[:12]}"
+        now = datetime.now(timezone.utc)
+        async with self.pool.connection() as conn:
+            # Check if same imdb_id or normalized title already exists for user
+            existing: dict[str, Any] | None = None
+            if clean_imdb:
+                c0 = await conn.execute(
+                    "SELECT * FROM user_movies WHERE user_id = %s AND imdb_id = %s;",
+                    (user_id, clean_imdb),
+                )
+                existing = await c0.fetchone()
+            if not existing:
+                c1 = await conn.execute(
+                    "SELECT * FROM user_movies WHERE user_id = %s AND LOWER(title) = LOWER(%s) LIMIT 1;",
+                    (user_id, title.strip()),
+                )
+                existing = await c1.fetchone()
+
+            if existing:
+                cur = await conn.execute(
+                    """
+                    UPDATE user_movies
+                    SET imdb_id = COALESCE(%s, imdb_id),
+                        media_type = %s,
+                        year = COALESCE(%s, year),
+                        runtime_mins = COALESCE(%s, runtime_mins),
+                        imdb_rating = COALESCE(%s, imdb_rating),
+                        genres = CASE WHEN cardinality(%s::text[]) > 0 THEN %s::text[] ELSE genres END,
+                        director = CASE WHEN %s != '' THEN %s ELSE director END,
+                        cast_list = CASE WHEN cardinality(%s::text[]) > 0 THEN %s::text[] ELSE cast_list END,
+                        poster_url = CASE WHEN %s != '' THEN %s ELSE poster_url END,
+                        trailer_url = CASE WHEN %s != '' THEN %s ELSE trailer_url END,
+                        imdb_url = CASE WHEN %s != '' THEN %s ELSE imdb_url END,
+                        watch_url = CASE WHEN %s != '' THEN %s ELSE watch_url END,
+                        overview = CASE WHEN %s != '' THEN %s ELSE overview END,
+                        why_for_you = CASE WHEN %s != '' THEN %s ELSE why_for_you END,
+                        match_score = %s,
+                        status = %s,
+                        reaction = %s,
+                        user_note = CASE WHEN %s != '' THEN %s ELSE user_note END,
+                        updated_at = %s
+                    WHERE id = %s AND user_id = %s
+                    RETURNING *;
+                    """,
+                    (
+                        clean_imdb,
+                        media_type,
+                        year,
+                        runtime_mins,
+                        imdb_rating,
+                        genres or [],
+                        genres or [],
+                        director,
+                        director,
+                        cast or [],
+                        cast or [],
+                        poster_url,
+                        poster_url,
+                        trailer_url,
+                        trailer_url,
+                        imdb_url,
+                        imdb_url,
+                        watch_url,
+                        watch_url,
+                        overview,
+                        overview,
+                        why_for_you,
+                        why_for_you,
+                        int(match_score),
+                        status,
+                        reaction,
+                        user_note,
+                        user_note,
+                        now,
+                        existing["id"],
+                        user_id,
+                    ),
+                )
+                row = await cur.fetchone()
+            else:
+                cur = await conn.execute(
+                    """
+                    INSERT INTO user_movies (
+                        id, user_id, imdb_id, title, media_type, year, runtime_mins, imdb_rating,
+                        genres, director, cast_list, poster_url, trailer_url, imdb_url, watch_url,
+                        overview, why_for_you, match_score, status, reaction, user_note,
+                        created_at, updated_at
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s,
+                        %s, %s
+                    )
+                    RETURNING *;
+                    """,
+                    (
+                        movie_id,
+                        user_id,
+                        clean_imdb,
+                        title.strip()[:200],
+                        media_type,
+                        year,
+                        runtime_mins,
+                        imdb_rating,
+                        genres or [],
+                        director[:120],
+                        (cast or [])[:6],
+                        poster_url[:600],
+                        trailer_url[:600],
+                        imdb_url[:400],
+                        watch_url[:400],
+                        overview[:800],
+                        why_for_you[:500],
+                        max(1, min(100, int(match_score))),
+                        status,
+                        reaction,
+                        user_note[:400],
+                        now,
+                        now,
+                    ),
+                )
+                row = await cur.fetchone()
+        assert row is not None
+        return self._row_to_movie_item(row)
+
+    async def update_user_movie(
+        self,
+        movie_id: str,
+        user_id: str,
+        *,
+        status: str | None = None,
+        reaction: str | None = None,
+        user_note: str | None = None,
+        calendar_event_id: str | None = None,
+    ) -> MovieItem | None:
+        assert self.pool is not None
+        fields: list[str] = ["updated_at = NOW()"]
+        params: list[Any] = []
+        if status is not None:
+            fields.append("status = %s")
+            params.append(status)
+        if reaction is not None:
+            fields.append("reaction = %s")
+            params.append(reaction)
+        if user_note is not None:
+            fields.append("user_note = %s")
+            params.append(user_note[:400])
+        if calendar_event_id is not None:
+            fields.append("calendar_event_id = %s")
+            params.append(calendar_event_id)
+        params.extend([movie_id, user_id])
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE user_movies SET {', '.join(fields)} WHERE id = %s AND user_id = %s RETURNING *;",
+                tuple(params),
+            )
+            row = await cur.fetchone()
+        return self._row_to_movie_item(row) if row else None
+
+    async def delete_user_movie(self, movie_id: str, user_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "DELETE FROM user_movies WHERE id = %s AND user_id = %s;",
+                (movie_id, user_id),
             )
             return cur.rowcount > 0
 
