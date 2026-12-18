@@ -1334,6 +1334,7 @@ function AuthenticatedApp() {
         wallet={wallet}
         onClose={() => setFuelOpen(false)}
         onRequestRefuel={() => void handleRequestRefuel()}
+        onWalletUpdated={(nextWallet) => setWallet(nextWallet)}
       />
     </div>
   )

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Coroutine
 from zoneinfo import ZoneInfo
@@ -13,6 +14,8 @@ from pydantic import BaseModel, Field
 
 from app.agent.tools import is_clean_url, web_search
 from app.auth.rate_limit_cache import guard_cache
+from app.billing.bog import bog_client
+from app.billing.plans import resolve_pack
 from app.config import get_settings
 from app.db.postgres import db
 from app.events.bus import event_bus
@@ -477,6 +480,100 @@ async def check_watcher_live(
     return updated, triggered, summary, spawned_goal
 
 
+# ---------- Automatic BOG Monthly Subscription Renewal ----------
+
+
+async def process_due_bog_renewals() -> int:
+    """
+    HA-safe automatic monthly renewal using BOG saved subscription cards (`POST .../subscribe`).
+    Uses a per-user daily Redis lock + 12h Postgres attempt guard so two Fly machines NEVER double-charge.
+    """
+    cfg = get_settings()
+    if not cfg.bog_live_enabled:
+        return 0
+
+    due_users = await db.list_due_auto_renewals()
+    renewed_count = 0
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    callback_url = f"{cfg.public_api_url.rstrip('/')}/api/billing/bog/callback"
+
+    for u in due_users:
+        user_id = str(u["id"])
+        parent_order_id = str(u.get("bog_sub_parent_order_id") or "").strip()
+        plan_id = str(u.get("bog_saved_plan_id") or u.get("plan_tier") or "pro_monthly")
+        pack = resolve_pack(plan_id)
+        if not parent_order_id or parent_order_id.startswith("sandbox_") or not pack or pack.billing_cycle != "monthly":
+            continue
+
+        claim_key = f"proactive:bog_renew:{user_id}:{today_utc}"
+        if await guard_cache.get_json(claim_key):
+            continue
+        await guard_cache.set_json(claim_key, {"claimed": True}, ttl_seconds=43200)
+
+        order_id = f"bog_ren_{uuid.uuid4().hex[:12]}"
+        try:
+            new_bog_id, charge_data = await bog_client.charge_saved_subscription(
+                parent_order_id,
+                external_order_id=order_id,
+                callback_url=callback_url,
+            )
+            await db.create_payment_order(
+                order_id=order_id,
+                user_id=user_id,
+                plan_id=pack.id,
+                tokens_amount=pack.tokens,
+                amount_gel=pack.amount_gel,
+                provider="bog_auto_renew",
+                bog_order_id=new_bog_id or f"ren_{order_id}",
+                is_auto_renewal=True,
+            )
+            await db.mark_renewal_attempt(user_id, error=None)
+
+            settled_now = bog_client.is_receipt_paid(charge_data)
+            if not settled_now and new_bog_id:
+                await asyncio.sleep(1.0)
+                try:
+                    rec = await bog_client.get_order_receipt(new_bog_id)
+                    settled_now = bog_client.is_receipt_paid(rec)
+                except Exception:
+                    pass
+
+            if settled_now:
+                row, newly_fulfilled = await db.fulfill_payment_order(order_id)
+                if newly_fulfilled and row:
+                    wallet = await db.get_token_wallet(user_id)
+                    await event_bus.publish(user_id, "tokens.updated", wallet.model_dump(mode="json"))
+                    try:
+                        await push_service.send_to_user(
+                            user_id,
+                            title=f"✨ Auto-Renewed: {pack.name}",
+                            body=f"+{pack.tokens:,} tokens added ({pack.amount_gel:.0f} GEL via saved BOG card).",
+                            url="/",
+                            tag=f"do-renew-{order_id}",
+                            emit_sse=True,
+                        )
+                    except Exception:
+                        pass
+            renewed_count += 1
+        except Exception as exc:
+            err_msg = str(exc)[:180]
+            logger.warning("Auto-renewal charge failed for user %s: %s", user_id, err_msg)
+            await db.mark_renewal_attempt(user_id, error=err_msg)
+            try:
+                await push_service.send_to_user(
+                    user_id,
+                    title="⚠️ Monthly Renewal Needs Attention",
+                    body="Could not charge your saved BOG card. Open Agent Fuel to renew or update your card.",
+                    url="/",
+                    tag=f"do-renew-fail-{today_utc}",
+                    emit_sse=True,
+                )
+            except Exception:
+                pass
+
+    return renewed_count
+
+
 # ---------- HA-Safe Background Proactive Loop ----------
 
 
@@ -485,8 +582,9 @@ async def proactive_background_loop(stop_event: asyncio.Event) -> None:
     Runs every 60s across Fly.io machines with distributed Redis claims:
     1) Generates & pushes scheduled Morning Briefings at each user's chosen local time.
     2) Checks due active autonomous Watchers silently in the background.
+    3) Auto-renews due BOG monthly subscriptions on saved cards (checked every ~10m).
     """
-    logger.info("Proactive background engine started (Morning Briefings + Watchers)")
+    logger.info("Proactive background engine started (Morning Briefings + Watchers + BOG Auto-Renew)")
     # Small startup grace period
     try:
         await asyncio.wait_for(stop_event.wait(), timeout=20.0)
@@ -494,7 +592,9 @@ async def proactive_background_loop(stop_event: asyncio.Event) -> None:
     except asyncio.TimeoutError:
         pass
 
+    cycle = 0
     while not stop_event.is_set():
+        cycle += 1
         try:
             # 1) Scheduled Morning Briefings
             brief_rows = await db.list_users_for_scheduled_briefing()
@@ -544,6 +644,13 @@ async def proactive_background_loop(stop_event: asyncio.Event) -> None:
                     await check_watcher_live(watcher, owner_id)
                 except Exception:
                     logger.exception("Background watcher check failed for %s", watcher.id)
+
+            # 3) Due BOG Monthly Subscription Auto-Renewals (every ~10 minutes)
+            if cycle % 10 == 1:
+                try:
+                    await process_due_bog_renewals()
+                except Exception:
+                    logger.exception("BOG auto-renewal cycle error")
         except Exception:
             logger.exception("Proactive loop cycle error")
 

@@ -9,6 +9,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Zap,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import {
@@ -41,14 +42,37 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
   const [sandboxOrder, setSandboxOrder] = useState<AgenticCheckoutResponse | null>(null)
   const [settling, setSettling] = useState(false)
   const [errMsg, setErrMsg] = useState<string | null>(null)
+  const [saveCard, setSaveCard] = useState(true)
+  const [useSavedCard, setUseSavedCard] = useState(Boolean(card.saved_card))
 
+  const savedCard = card.saved_card ?? null
+  const activeSavedMode = Boolean(savedCard) && useSavedCard
   const pct = Math.min(100, Math.round((card.tokens_used / Math.max(1, card.tokens_limit)) * 100))
 
-  const startCheckout = async (planId: 'spark' | 'pro_monthly' | 'studio_monthly' | 'pro' | 'studio') => {
+  const canOneClickPack = (packId: string, billingCycle?: string) => {
+    if (!activeSavedMode || !savedCard) return false
+    if (savedCard.mode === 'card') return true
+    // Subscription saved card supports instant 1-click for its bound monthly plan (or any plan in sandbox)
+    if (card.bog_mode === 'sandbox') return true
+    return billingCycle === 'monthly' && (!savedCard.saved_plan_id || savedCard.saved_plan_id === packId)
+  }
+
+  const startCheckout = async (
+    planId: 'spark' | 'pro_monthly' | 'studio_monthly' | 'pro' | 'studio',
+    billingCycle?: string,
+  ) => {
     setLoadingPlan(planId)
     setErrMsg(null)
+    const instantWithSaved = canOneClickPack(planId, billingCycle)
     try {
-      const res = await api.startBogCheckout(planId, goal.id, card.pending_intent)
+      const res = await api.startBogCheckout(planId, goal.id, card.pending_intent, {
+        save_card: saveCard,
+        use_saved_card: instantWithSaved,
+      })
+      if (res.mode === 'bog_saved_instant' && res.wallet) {
+        onPaymentCompleted?.(res.wallet, res.agent_note)
+        return
+      }
       if (res.mode === 'bog_live' && res.redirect_url) {
         window.location.href = res.redirect_url
         return
@@ -152,6 +176,50 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
         </div>
 
         {errMsg && <p className="mt-3 text-xs text-rose-300">{errMsg}</p>}
+
+        {/* Saved Card 1-Click Bar OR Save Card Toggle */}
+        {!sandboxOrder && (
+          <div className="mt-4">
+            {savedCard ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/25 bg-emerald-400/[0.06] px-3.5 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-400/15 text-emerald-300">
+                    <CreditCard className="h-3.5 w-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-emerald-100">
+                      {savedCard.brand} {savedCard.mask}
+                      {savedCard.expiry ? ` · ${savedCard.expiry}` : ''}
+                    </p>
+                    <p className="truncate text-[11px] text-emerald-300/80">
+                      {activeSavedMode ? t('saved_card_ready') : t('save_card_pci_note')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUseSavedCard((v) => !v)}
+                  className="shrink-0 rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-white/[0.1]"
+                >
+                  {activeSavedMode ? t('saved_card_use_new') : t('saved_card_use_saved')}
+                </button>
+              </div>
+            ) : (
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3.5 py-2.5 transition hover:border-white/15">
+                <input
+                  type="checkbox"
+                  checked={saveCard}
+                  onChange={(e) => setSaveCard(e.target.checked)}
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#F96302]"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-zinc-200">{t('save_card_checkbox')}</p>
+                  <p className="text-[11px] text-zinc-500">{t('save_card_pci_note')}</p>
+                </div>
+              </label>
+            )}
+          </div>
+        )}
 
         {/* Interactive BOG Sandbox Checkout Panel OR Pack Selector */}
         <AnimatePresence mode="wait">
@@ -272,23 +340,32 @@ export function BillingCardView({ goal, card, busy, onDecide, onPaymentCompleted
                       onClick={() =>
                         void startCheckout(
                           pack.id as 'spark' | 'pro_monthly' | 'studio_monthly' | 'pro' | 'studio',
+                          pack.billing_cycle,
                         )
                       }
                       className={`mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:opacity-40 ${
-                        pack.recommended
-                          ? 'bg-[#F96302] text-white hover:bg-[#ff741a]'
-                          : 'bg-white/[0.09] text-[#F4F2EC] hover:bg-white/[0.16]'
+                        canOneClickPack(pack.id, pack.billing_cycle)
+                          ? 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
+                          : pack.recommended
+                            ? 'bg-[#F96302] text-white hover:bg-[#ff741a]'
+                            : 'bg-white/[0.09] text-[#F4F2EC] hover:bg-white/[0.16]'
                       }`}
                     >
                       {isLoading ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : canOneClickPack(pack.id, pack.billing_cycle) ? (
+                        <Zap className="h-3.5 w-3.5" />
                       ) : (
                         <Landmark className="h-3.5 w-3.5" />
                       )}
                       <span>
                         {isLoading
-                          ? t('opening_bog')
-                          : `${t('pay_bog_prefix')} ${pack.amount_gel.toFixed(0)} ₾${pack.billing_cycle === 'monthly' ? '/mo' : ''} · BOG`}
+                          ? canOneClickPack(pack.id, pack.billing_cycle)
+                            ? t('charging_saved_card')
+                            : t('opening_bog')
+                          : canOneClickPack(pack.id, pack.billing_cycle) && savedCard
+                            ? `${t('one_click_pay_prefix')} ${pack.amount_gel.toFixed(0)} ₾${pack.billing_cycle === 'monthly' ? '/mo' : ''} · ${savedCard.mask}`
+                            : `${t('pay_bog_prefix')} ${pack.amount_gel.toFixed(0)} ₾${pack.billing_cycle === 'monthly' ? '/mo' : ''} · BOG`}
                       </span>
                     </button>
                   </div>

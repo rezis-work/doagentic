@@ -5,7 +5,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -129,6 +129,7 @@ from app.schemas.models import (
     HandshakeResponse,
     HealthResponse,
     LogWorkoutSetRequest,
+    ManageCardResponse,
     MorningBriefing,
     NotesListResponse,
     PaymentOrderSummary,
@@ -157,6 +158,7 @@ from app.schemas.models import (
     TelegramStatusResponse,
     TokenWallet,
     TranscriptionResponse,
+    UpdateAutoRenewRequest,
     UpdateAutonomyRequest,
     UpdateBriefingPrefsRequest,
     UpdateCalendarEventRequest,
@@ -1689,6 +1691,7 @@ def _build_billing_card(
         tokens_limit=wallet.tokens_limit,
         tokens_remaining=wallet.tokens_remaining,
         bog_mode=wallet.bog_mode,
+        saved_card=wallet.saved_card,
         packs=packs,
     )
 
@@ -1730,12 +1733,36 @@ async def _spawn_billing_goal(
     return updated
 
 
-async def _finalize_paid_order(order_id: str) -> tuple[dict[str, Any] | None, TokenWallet | None, GoalResponse | None]:
+async def _finalize_paid_order(
+    order_id: str,
+    *,
+    receipt: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, TokenWallet | None, GoalResponse | None]:
     row, newly_fulfilled = await db.fulfill_payment_order(order_id)
     if not row:
         return None, None, None
 
     user_id = str(row["user_id"])
+
+    # If this order armed BOG Card Saving (subscription or 1-click card), persist the parent_order_id + masked card
+    save_mode = row.get("save_card_mode")
+    bog_order_id = row.get("bog_order_id")
+    if newly_fulfilled and save_mode in ("subscription", "card") and bog_order_id:
+        if str(row.get("provider") or "").startswith("bog_sandbox"):
+            card_brand, card_mask, card_expiry = "Visa", "•••• 4242", "12/29"
+        else:
+            card_brand, card_mask, card_expiry = bog_client.extract_card_details(receipt)
+        await db.save_user_bog_card(
+            user_id,
+            parent_order_id=str(bog_order_id),
+            mode=str(save_mode),
+            plan_id=str(row["plan_id"]) if save_mode == "subscription" else None,
+            card_brand=card_brand,
+            card_mask=card_mask,
+            card_expiry=card_expiry,
+            enable_auto_renew=(save_mode == "subscription"),
+        )
+
     wallet = await db.get_token_wallet(user_id)
     resumed_goal: GoalResponse | None = None
 
@@ -1746,10 +1773,35 @@ async def _finalize_paid_order(order_id: str) -> tuple[dict[str, Any] | None, To
         tokens_added = int(row["tokens_amount"])
         amount_gel = float(row["amount_gel"])
 
+        # Notify via Web Push when an automatic monthly renewal settles in the background
+        if row.get("is_auto_renewal"):
+            try:
+                await push_service.send_to_user(
+                    user_id,
+                    title=f"✨ Auto-Renewed: {pack_name}",
+                    body=f"+{tokens_added:,} tokens credited ({amount_gel:.0f} GEL via saved BOG card).",
+                    url="/",
+                    tag=f"do-renew-{row['id']}",
+                    emit_sse=True,
+                )
+            except Exception:
+                logger.warning("Auto-renewal push failed for order %s", row["id"], exc_info=True)
+
         # Turn the billing card into a clean Payment Receipt Dossier in Handled
         billing_goal_id = row.get("goal_id")
         if billing_goal_id:
-            receipt = FinalArtifact(
+            receipt_items = [
+                f"Order ID: {row['id']}",
+                f"Pack: {pack_name} (+{tokens_added:,} tokens)",
+                f"Amount Paid: {amount_gel:.2f} GEL via {row['provider']}",
+                f"Active Balance: {wallet.tokens_remaining:,} / {wallet.tokens_limit:,} tokens",
+            ]
+            if wallet.saved_card:
+                receipt_items.append(
+                    f"Saved Card: {wallet.saved_card.brand} {wallet.saved_card.mask}"
+                    + (" · Auto-Renew ON" if wallet.auto_renew_enabled else " · 1-Click Ready")
+                )
+            receipt_artifact = FinalArtifact(
                 outcome_title=f"BOG Payment Confirmed · {pack_name}",
                 summary=(
                     f"Added +{tokens_added:,} tokens via Bank of Georgia ({amount_gel:.2f} GEL). "
@@ -1758,12 +1810,7 @@ async def _finalize_paid_order(order_id: str) -> tuple[dict[str, Any] | None, To
                 sections=[
                     ArtifactSection(
                         heading="Payment Receipt",
-                        items=[
-                            f"Order ID: {row['id']}",
-                            f"Pack: {pack_name} (+{tokens_added:,} tokens)",
-                            f"Amount Paid: {amount_gel:.2f} GEL via {row['provider']}",
-                            f"Active Balance: {wallet.tokens_remaining:,} / {wallet.tokens_limit:,} tokens",
-                        ],
+                        items=receipt_items,
                     )
                 ],
                 highlights=[f"+{tokens_added:,} tokens credited instantly"],
@@ -1781,7 +1828,7 @@ async def _finalize_paid_order(order_id: str) -> tuple[dict[str, Any] | None, To
                 status="handled",
                 clear_card=True,
                 clear_current_step=True,
-                artifact=receipt.model_dump(),
+                artifact=receipt_artifact.model_dump(),
             )
             act = await db.add_activity(
                 user_id,
@@ -1881,18 +1928,262 @@ async def billing_checkout(
     user: UserProfile = Depends(get_current_user),
 ) -> AgenticCheckoutResponse:
     lang = _req_lang(request, payload.lang)
+    is_ka = lang == "ka"
     pack = resolve_pack(payload.plan_id)
     if not pack:
         raise HTTPException(status_code=400, detail="Unknown token pack")
 
     order_id = f"bog_{uuid.uuid4().hex[:14]}"
     cfg = get_settings()
-    pack_label = pack.name_ka if lang == "ka" else pack.name
+    pack_label = pack.name_ka if is_ka else pack.name
+    callback_url = f"{cfg.public_api_url.rstrip('/')}/api/billing/bog/callback"
+    success_url = f"{cfg.public_web_url.rstrip('/')}/?bog_return=success&order_id={order_id}"
+    fail_url = f"{cfg.public_web_url.rstrip('/')}/?bog_return=fail&order_id={order_id}"
+
+    # ---------- PATH A: Instant 1-Click Payment Using Saved BOG Card ----------
+    if payload.use_saved_card:
+        rec = await db.get_user_bog_billing_record(user.id)
+        sub_parent_id = rec.get("bog_sub_parent_order_id") if rec else None
+        card_parent_id = rec.get("bog_saved_parent_order_id") if rec else None
+        saved_plan_id = rec.get("bog_saved_plan_id") if rec else None
+        card_mask = str((rec or {}).get("bog_saved_card_mask") or "••••")
+
+        if not sub_parent_id and not card_parent_id:
+            raise HTTPException(
+                status_code=400,
+                detail="შენახული ბარათი ვერ მოიძებნა." if is_ka else "No saved Bank of Georgia card on file.",
+            )
+
+        if cfg.bog_live_enabled:
+            # 1) Exact same monthly subscription -> zero-redirect /subscribe charge
+            if sub_parent_id and pack.billing_cycle == "monthly" and (not saved_plan_id or saved_plan_id == pack.id):
+                try:
+                    new_bog_id, charge_data = await bog_client.charge_saved_subscription(
+                        str(sub_parent_id),
+                        external_order_id=order_id,
+                        callback_url=callback_url,
+                    )
+                except Exception as exc:
+                    logger.warning("BOG saved subscription charge failed, falling back: %s", exc)
+                    raise HTTPException(
+                        status_code=502,
+                        detail=(
+                            f"შენახული ბარათით ჩამოჭრა ვერ შესრულდა ({str(exc)[:100]}). სცადე ახალი ბარათით გადახდა."
+                            if is_ka
+                            else f"Saved card charge failed ({str(exc)[:100]}). Try paying with a new card."
+                        ),
+                    )
+                order = await db.create_payment_order(
+                    order_id=order_id,
+                    user_id=user.id,
+                    plan_id=pack.id,
+                    tokens_amount=pack.tokens,
+                    amount_gel=pack.amount_gel,
+                    provider="bog_saved_sub",
+                    bog_order_id=new_bog_id or f"sub_{order_id}",
+                    goal_id=payload.goal_id,
+                    pending_intent=payload.pending_intent,
+                )
+                # Check if BOG settled synchronously right away
+                settled_now = bog_client.is_receipt_paid(charge_data)
+                receipt_data = charge_data
+                if not settled_now and new_bog_id:
+                    await asyncio.sleep(0.8)
+                    try:
+                        receipt_data = await bog_client.get_order_receipt(new_bog_id)
+                        settled_now = bog_client.is_receipt_paid(receipt_data)
+                    except Exception:
+                        pass
+
+                if settled_now:
+                    row, wallet, resumed_goal = await _finalize_paid_order(order_id, receipt=receipt_data)
+                    assert row is not None and wallet is not None
+                    paid_summary = PaymentOrderSummary(
+                        id=row["id"],
+                        plan_id=row["plan_id"],
+                        tokens_amount=int(row["tokens_amount"]),
+                        amount_gel=float(row["amount_gel"]),
+                        currency=row["currency"],
+                        provider=row["provider"],
+                        bog_order_id=row["bog_order_id"],
+                        status=row["status"],
+                        created_at=row["created_at"],
+                        paid_at=row["paid_at"],
+                    )
+                    return AgenticCheckoutResponse(
+                        order=paid_summary,
+                        mode="bog_saved_instant",
+                        redirect_url=None,
+                        save_card_armed=True,
+                        wallet=wallet,
+                        resumed_goal=resumed_goal,
+                        agent_note=(
+                            f"⚡ გადახდა შესრულდა 1 დაჭერით ({card_mask})! +{pack.tokens:,} ტოკენი უკვე აქტიურია."
+                            if is_ka
+                            else f"⚡ Charged instantly via saved card ({card_mask})! +{pack.tokens:,} tokens are live."
+                        ),
+                    )
+
+                wallet_now = await db.get_token_wallet(user.id)
+                return AgenticCheckoutResponse(
+                    order=order,
+                    mode="bog_saved_instant",
+                    redirect_url=None,
+                    save_card_armed=True,
+                    wallet=wallet_now,
+                    agent_note=(
+                        f"⚡ შენახული ბარათით ({card_mask}) მოთხოვნა გაგზავნილია — ტოკენები რამდენიმე წამში დაირიცხება."
+                        if is_ka
+                        else f"⚡ Saved card ({card_mask}) charge submitted — tokens will credit automatically in seconds."
+                    ),
+                )
+
+            # 2) Variable-amount / different pack charge on saved card (`POST /ecommerce/orders/{parent_order_id}`)
+            if card_parent_id:
+                try:
+                    new_bog_id, opt_redirect, charge_data = await bog_client.charge_saved_card(
+                        str(card_parent_id),
+                        external_order_id=order_id,
+                        amount_gel=pack.amount_gel,
+                        product_id=f"do-tokens-{pack.id}",
+                        product_title=f"do. {pack_label} (+{pack.tokens:,} tokens)",
+                        callback_url=callback_url,
+                        success_url=success_url,
+                        fail_url=fail_url,
+                        lang=lang,
+                    )
+                except Exception as exc:
+                    logger.warning("BOG saved card variable charge failed: %s", exc)
+                    raise HTTPException(
+                        status_code=502,
+                        detail=(
+                            f"შენახული ბარათით გადახდა ვერ შესრულდა ({str(exc)[:100]})."
+                            if is_ka
+                            else f"Saved card payment failed ({str(exc)[:100]})."
+                        ),
+                    )
+                order = await db.create_payment_order(
+                    order_id=order_id,
+                    user_id=user.id,
+                    plan_id=pack.id,
+                    tokens_amount=pack.tokens,
+                    amount_gel=pack.amount_gel,
+                    provider="bog_saved_card",
+                    bog_order_id=new_bog_id or f"card_{order_id}",
+                    redirect_url=opt_redirect,
+                    goal_id=payload.goal_id,
+                    pending_intent=payload.pending_intent,
+                )
+                if opt_redirect:
+                    return AgenticCheckoutResponse(
+                        order=order,
+                        mode="bog_live",
+                        redirect_url=opt_redirect,
+                        save_card_armed=True,
+                        agent_note=(
+                            f"შენახული ბარათის ({card_mask}) დადასტურება საქართველოს ბანკში..."
+                            if is_ka
+                            else f"Confirming saved card ({card_mask}) with Bank of Georgia..."
+                        ),
+                    )
+                settled_now = bog_client.is_receipt_paid(charge_data)
+                receipt_data = charge_data
+                if not settled_now and new_bog_id:
+                    await asyncio.sleep(0.8)
+                    try:
+                        receipt_data = await bog_client.get_order_receipt(new_bog_id)
+                        settled_now = bog_client.is_receipt_paid(receipt_data)
+                    except Exception:
+                        pass
+                if settled_now:
+                    row, wallet, resumed_goal = await _finalize_paid_order(order_id, receipt=receipt_data)
+                    assert row is not None and wallet is not None
+                    paid_summary = PaymentOrderSummary(
+                        id=row["id"],
+                        plan_id=row["plan_id"],
+                        tokens_amount=int(row["tokens_amount"]),
+                        amount_gel=float(row["amount_gel"]),
+                        currency=row["currency"],
+                        provider=row["provider"],
+                        bog_order_id=row["bog_order_id"],
+                        status=row["status"],
+                        created_at=row["created_at"],
+                        paid_at=row["paid_at"],
+                    )
+                    return AgenticCheckoutResponse(
+                        order=paid_summary,
+                        mode="bog_saved_instant",
+                        redirect_url=None,
+                        save_card_armed=True,
+                        wallet=wallet,
+                        resumed_goal=resumed_goal,
+                        agent_note=(
+                            f"⚡ გადახდა შესრულდა 1 დაჭერით ({card_mask})! +{pack.tokens:,} ტოკენი დაემატა."
+                            if is_ka
+                            else f"⚡ 1-Click payment succeeded ({card_mask})! +{pack.tokens:,} tokens credited."
+                        ),
+                    )
+                wallet_now = await db.get_token_wallet(user.id)
+                return AgenticCheckoutResponse(
+                    order=order,
+                    mode="bog_saved_instant",
+                    redirect_url=None,
+                    save_card_armed=True,
+                    wallet=wallet_now,
+                    agent_note=(
+                        f"⚡ შენახული ბარათით ({card_mask}) გადახდა მუშავდება..."
+                        if is_ka
+                        else f"⚡ Saved card ({card_mask}) payment processing..."
+                    ),
+                )
+            # Saved card exists only as subscription for a DIFFERENT plan -> fall through to standard redirect to bind new plan cleanly
+        else:
+            # Sandbox instant 1-click saved card settlement!
+            await db.create_payment_order(
+                order_id=order_id,
+                user_id=user.id,
+                plan_id=pack.id,
+                tokens_amount=pack.tokens,
+                amount_gel=pack.amount_gel,
+                provider="bog_sandbox_saved",
+                bog_order_id=f"sandbox_saved_{order_id}",
+                goal_id=payload.goal_id,
+                pending_intent=payload.pending_intent,
+            )
+            row, wallet, resumed_goal = await _finalize_paid_order(order_id)
+            assert row is not None and wallet is not None
+            paid_summary = PaymentOrderSummary(
+                id=row["id"],
+                plan_id=row["plan_id"],
+                tokens_amount=int(row["tokens_amount"]),
+                amount_gel=float(row["amount_gel"]),
+                currency=row["currency"],
+                provider=row["provider"],
+                bog_order_id=row["bog_order_id"],
+                status=row["status"],
+                created_at=row["created_at"],
+                paid_at=row["paid_at"],
+            )
+            return AgenticCheckoutResponse(
+                order=paid_summary,
+                mode="bog_saved_instant",
+                redirect_url=None,
+                save_card_armed=True,
+                wallet=wallet,
+                resumed_goal=resumed_goal,
+                agent_note=(
+                    f"⚡ გადახდა შესრულდა 1 დაჭერით ({card_mask})! +{pack.tokens:,} ტოკენი უკვე აქტიურია."
+                    if is_ka
+                    else f"⚡ 1-Click payment completed via saved card ({card_mask})! +{pack.tokens:,} tokens credited."
+                ),
+            )
+
+    # ---------- PATH B: First-Time / New Card Checkout (with Optional BOG Card Saving) ----------
+    desired_save_mode: Literal["subscription", "card"] | None = None
+    if payload.save_card:
+        desired_save_mode = "subscription" if pack.billing_cycle == "monthly" else "card"
 
     if cfg.bog_live_enabled:
-        callback_url = f"{cfg.public_api_url.rstrip('/')}/api/billing/bog/callback"
-        success_url = f"{cfg.public_web_url.rstrip('/')}/?bog_return=success&order_id={order_id}"
-        fail_url = f"{cfg.public_web_url.rstrip('/')}/?bog_return=fail&order_id={order_id}"
         try:
             bog_order_id, redirect_url = await bog_client.create_order(
                 external_order_id=order_id,
@@ -1908,6 +2199,14 @@ async def billing_checkout(
             logger.exception("BOG order creation failed")
             raise HTTPException(status_code=502, detail=f"Bank of Georgia API error: {str(exc)[:140]}")
 
+        save_card_armed = False
+        effective_save_mode: str | None = None
+        if desired_save_mode is not None:
+            # Arm BOG card-saving BEFORE redirecting; gracefully falls back if merchant doesn't have it enabled yet!
+            save_card_armed = await bog_client.save_card_for_order(bog_order_id, mode=desired_save_mode)
+            if save_card_armed:
+                effective_save_mode = desired_save_mode
+
         order = await db.create_payment_order(
             order_id=order_id,
             user_id=user.id,
@@ -1919,15 +2218,19 @@ async def billing_checkout(
             redirect_url=redirect_url,
             goal_id=payload.goal_id,
             pending_intent=payload.pending_intent,
+            save_card_mode=effective_save_mode,
         )
         return AgenticCheckoutResponse(
             order=order,
             mode="bog_live",
             redirect_url=redirect_url,
+            save_card_armed=save_card_armed,
             agent_note=(
-                f"საქართველოს ბანკის გადახდა მზადაა ({pack.amount_gel:.0f} ₾). გადამისამართება BOG-ის დაცულ გვერდზე..."
-                if lang == "ka"
-                else f"Bank of Georgia checkout ready ({pack.amount_gel:.0f} GEL). Opening secure BOG payment page..."
+                f"საქართველოს ბანკის გადახდა მზადაა ({pack.amount_gel:.0f} ₾)"
+                + (" · ბარათი შეინახება 1-დაჭერით გადახდისთვის." if save_card_armed else ".")
+                if is_ka
+                else f"Bank of Georgia checkout ready ({pack.amount_gel:.0f} GEL)"
+                + (" · Card will be saved for 1-click & auto-renewal." if save_card_armed else ".")
             ),
         )
 
@@ -1942,16 +2245,69 @@ async def billing_checkout(
         bog_order_id=f"sandbox_{order_id}",
         goal_id=payload.goal_id,
         pending_intent=payload.pending_intent,
+        save_card_mode=desired_save_mode,
     )
     return AgenticCheckoutResponse(
         order=order,
         mode="bog_sandbox",
         redirect_url=None,
+        save_card_armed=bool(desired_save_mode),
         agent_note=(
-            f"BOG Sandbox order ready ({pack.amount_gel:.0f} GEL · +{pack.tokens:,} tokens). "
-            "Confirm below to simulate the Bank of Georgia callback (set BOG_CLIENT_ID & BOG_CLIENT_SECRET in .env for live BOG)."
+            f"BOG Sandbox order ready ({pack.amount_gel:.0f} GEL · +{pack.tokens:,} tokens)"
+            + (" · Will save Visa •••• 4242 for 1-click pay." if desired_save_mode else ".")
         ),
     )
+
+
+@app.patch("/api/billing/subscription/auto-renew", response_model=ManageCardResponse)
+async def billing_toggle_auto_renew(
+    payload: UpdateAutoRenewRequest,
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> ManageCardResponse:
+    lang = _req_lang(request, payload.lang)
+    is_ka = lang == "ka"
+    rec = await db.get_user_bog_billing_record(user.id)
+    if payload.enabled and (not rec or not rec.get("bog_sub_parent_order_id")):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "ავტო-განახლებისთვის ჯერ გამოიწერე თვიური პაკეტი შენახული ბარათით."
+                if is_ka
+                else "Subscribe to a monthly plan with a saved BOG card first to enable auto-renewal."
+            ),
+        )
+    wallet = await db.set_user_auto_renew(user.id, payload.enabled)
+    await event_bus.publish(user.id, "tokens.updated", wallet.model_dump(mode="json"))
+    reply = (
+        ("ავტომატური თვიური განახლება ჩართულია." if payload.enabled else "ავტომატური თვიური განახლება შეჩერებულია.")
+        if is_ka
+        else ("Automatic monthly renewal enabled." if payload.enabled else "Automatic monthly renewal paused.")
+    )
+    return ManageCardResponse(wallet=wallet, agent_reply=reply)
+
+
+@app.delete("/api/billing/saved-card", response_model=ManageCardResponse)
+async def billing_delete_saved_card(
+    request: Request,
+    user: UserProfile = Depends(get_current_user),
+) -> ManageCardResponse:
+    lang = _req_lang(request)
+    is_ka = lang == "ka"
+    rec = await db.get_user_bog_billing_record(user.id)
+    if rec and get_settings().bog_live_enabled:
+        for parent_id in {rec.get("bog_sub_parent_order_id"), rec.get("bog_saved_parent_order_id")}:
+            if parent_id and not str(parent_id).startswith("sandbox_"):
+                await bog_client.delete_saved_card(str(parent_id))
+
+    wallet = await db.clear_user_bog_card(user.id)
+    await event_bus.publish(user.id, "tokens.updated", wallet.model_dump(mode="json"))
+    reply = (
+        "შენახული BOG ბარათი წაიშალა და ავტო-განახლება გამოირთო."
+        if is_ka
+        else "Saved Bank of Georgia card removed and auto-renewal disabled."
+    )
+    return ManageCardResponse(wallet=wallet, agent_reply=reply)
 
 
 @app.post("/api/billing/bog/callback")
@@ -1981,7 +2337,7 @@ async def bog_webhook_callback(request: Request) -> dict[str, bool]:
         try:
             receipt = await bog_client.get_order_receipt(str(order_row["bog_order_id"]))
             if bog_client.is_receipt_paid(receipt):
-                await _finalize_paid_order(str(order_row["id"]))
+                await _finalize_paid_order(str(order_row["id"]), receipt=receipt)
             else:
                 await db.fail_payment_order(str(order_row["id"]))
         except Exception:
@@ -2000,11 +2356,11 @@ async def verify_bog_order(
         raise HTTPException(status_code=404, detail="Order not found")
 
     resumed_goal: GoalResponse | None = None
-    if row["status"] == "pending" and row["provider"] == "bog_live" and row.get("bog_order_id"):
+    if row["status"] == "pending" and row["provider"] in ("bog_live", "bog_saved_sub", "bog_saved_card") and row.get("bog_order_id"):
         try:
             receipt = await bog_client.get_order_receipt(str(row["bog_order_id"]))
             if bog_client.is_receipt_paid(receipt):
-                row, _, resumed_goal = await _finalize_paid_order(order_id)
+                row, _, resumed_goal = await _finalize_paid_order(order_id, receipt=receipt)
             else:
                 row = await db.fail_payment_order(order_id)
         except Exception:

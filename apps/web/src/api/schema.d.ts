@@ -393,6 +393,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/billing/subscription/auto-renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Billing Toggle Auto Renew */
+        patch: operations["billing_toggle_auto_renew_api_billing_subscription_auto_renew_patch"];
+        trace?: never;
+    };
+    "/api/billing/saved-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Billing Delete Saved Card */
+        delete: operations["billing_delete_saved_card_api_billing_saved_card_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/billing/bog/callback": {
         parameters: {
             query?: never;
@@ -1529,6 +1563,16 @@ export interface components {
             /** Pending Intent */
             pending_intent?: string | null;
             /**
+             * Save Card
+             * @default true
+             */
+            save_card: boolean;
+            /**
+             * Use Saved Card
+             * @default false
+             */
+            use_saved_card: boolean;
+            /**
              * Lang
              * @default en
              * @enum {string}
@@ -1542,9 +1586,16 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "bog_live" | "bog_sandbox";
+            mode: "bog_live" | "bog_sandbox" | "bog_saved_instant";
             /** Redirect Url */
             redirect_url?: string | null;
+            /**
+             * Save Card Armed
+             * @default false
+             */
+            save_card_armed: boolean;
+            wallet?: components["schemas"]["TokenWallet"] | null;
+            resumed_goal?: components["schemas"]["GoalResponse"] | null;
             /** Agent Note */
             agent_note: string;
         };
@@ -1666,6 +1717,7 @@ export interface components {
              * @enum {string}
              */
             bog_mode: "live" | "sandbox";
+            saved_card?: components["schemas"]["SavedCardInfo"] | null;
             /** Packs */
             packs: components["schemas"]["BillingPackOption"][];
         };
@@ -2771,6 +2823,12 @@ export interface components {
              */
             completed: boolean;
         };
+        /** ManageCardResponse */
+        ManageCardResponse: {
+            wallet: components["schemas"]["TokenWallet"];
+            /** Agent Reply */
+            agent_reply: string;
+        };
         /** MemoryItem */
         MemoryItem: {
             /** Id */
@@ -3318,6 +3376,36 @@ export interface components {
             /** Agent Reply */
             agent_reply: string;
         };
+        /** SavedCardInfo */
+        SavedCardInfo: {
+            /**
+             * Brand
+             * @default BOG Card
+             */
+            brand: string;
+            /**
+             * Mask
+             * @default ••••
+             */
+            mask: string;
+            /** Expiry */
+            expiry?: string | null;
+            /**
+             * Mode
+             * @default subscription
+             * @enum {string}
+             */
+            mode: "subscription" | "card";
+            /** Saved Plan Id */
+            saved_plan_id?: string | null;
+            /**
+             * Auto Renew Enabled
+             * @default false
+             */
+            auto_renew_enabled: boolean;
+            /** Last Renewal Error */
+            last_renewal_error?: string | null;
+        };
         /** SnapEquipmentResponse */
         SnapEquipmentResponse: {
             /**
@@ -3488,6 +3576,12 @@ export interface components {
             subscription_status: "none" | "active" | "expired";
             /** Subscription Expires At */
             subscription_expires_at?: string | null;
+            saved_card?: components["schemas"]["SavedCardInfo"] | null;
+            /**
+             * Auto Renew Enabled
+             * @default false
+             */
+            auto_renew_enabled: boolean;
             /** Recent Usage */
             recent_usage?: components["schemas"]["TokenUsageEntry"][];
             /** Orders */
@@ -3502,6 +3596,17 @@ export interface components {
              * @enum {string}
              */
             language: "en" | "ka";
+        };
+        /** UpdateAutoRenewRequest */
+        UpdateAutoRenewRequest: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Lang
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "ka";
         };
         /** UpdateAutonomyRequest */
         UpdateAutonomyRequest: {
@@ -4643,6 +4748,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    billing_toggle_auto_renew_api_billing_subscription_auto_renew_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAutoRenewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManageCardResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    billing_delete_saved_card_api_billing_saved_card_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManageCardResponse"];
                 };
             };
         };

@@ -1,6 +1,18 @@
-import { Flame, Landmark, Sparkles, X } from 'lucide-react'
+import { useState } from 'react'
+import {
+  AlertTriangle,
+  CreditCard,
+  Flame,
+  Landmark,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
-import type { TokenWallet } from '../api/client'
+import { api, type TokenWallet } from '../api/client'
 import { useI18n } from '../i18n/LanguageContext'
 
 interface TokenFuelDrawerProps {
@@ -8,6 +20,7 @@ interface TokenFuelDrawerProps {
   wallet: TokenWallet | null
   onClose: () => void
   onRequestRefuel: () => void
+  onWalletUpdated?: (wallet: TokenWallet, message?: string) => void
 }
 
 export function TokenFuelDrawer({
@@ -15,8 +28,49 @@ export function TokenFuelDrawer({
   wallet,
   onClose,
   onRequestRefuel,
+  onWalletUpdated,
 }: TokenFuelDrawerProps) {
   const { t } = useI18n()
+  const [busyAction, setBusyAction] = useState<'renew' | 'delete' | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  const [cardNotice, setCardNotice] = useState<string | null>(null)
+  const [cardErr, setCardErr] = useState<string | null>(null)
+
+  const handleToggleAutoRenew = async () => {
+    if (!wallet?.saved_card) return
+    setBusyAction('renew')
+    setCardErr(null)
+    setCardNotice(null)
+    try {
+      const res = await api.toggleAutoRenew(!wallet.auto_renew_enabled)
+      setCardNotice(res.agent_reply)
+      onWalletUpdated?.(res.wallet, res.agent_reply)
+    } catch (err) {
+      setCardErr(err instanceof Error ? err.message : 'Could not update auto-renewal')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handleRemoveSavedCard = async () => {
+    if (!confirmRemove) {
+      setConfirmRemove(true)
+      return
+    }
+    setBusyAction('delete')
+    setCardErr(null)
+    setCardNotice(null)
+    try {
+      const res = await api.deleteSavedCard()
+      setConfirmRemove(false)
+      setCardNotice(res.agent_reply)
+      onWalletUpdated?.(res.wallet, res.agent_reply)
+    } catch (err) {
+      setCardErr(err instanceof Error ? err.message : 'Could not remove saved card')
+    } finally {
+      setBusyAction(null)
+    }
+  }
   return (
     <AnimatePresence>
       {open && (
@@ -63,7 +117,7 @@ export function TokenFuelDrawer({
 
                   {wallet.subscription_status === 'active' && wallet.subscription_expires_at && (
                     <p className="mt-2 font-mono text-[10px] text-emerald-300">
-                      ✓ Active membership until{' '}
+                      ✓ {t('active_membership_until')}{' '}
                       {new Date(wallet.subscription_expires_at).toLocaleDateString()}
                     </p>
                   )}
@@ -105,6 +159,98 @@ export function TokenFuelDrawer({
                     <span>{t('refuel_bog_btn')}</span>
                   </button>
                   <p className="mt-2 text-center text-[11px] text-zinc-500">{t('refuel_hint')}</p>
+                </div>
+
+                {/* Saved BOG Card & Automatic Monthly Renewal Management */}
+                <div className="mt-4 rounded-2xl border border-white/[0.08] bg-[#141720] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-widest text-zinc-400">
+                      <CreditCard className="h-3.5 w-3.5 text-emerald-300" />
+                      {t('saved_card_title')}
+                    </span>
+                    {wallet.saved_card && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                          wallet.auto_renew_enabled
+                            ? 'bg-emerald-400/15 text-emerald-300'
+                            : 'bg-white/[0.06] text-zinc-400'
+                        }`}
+                      >
+                        {wallet.auto_renew_enabled ? t('auto_renew_on') : t('auto_renew_off')}
+                      </span>
+                    )}
+                  </div>
+
+                  {wallet.saved_card ? (
+                    <div className="mt-3 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-[#F4F2EC]">
+                            {wallet.saved_card.brand} {wallet.saved_card.mask}
+                          </p>
+                          <p className="font-mono text-[10px] text-zinc-400">
+                            {wallet.saved_card.expiry ? `EXP ${wallet.saved_card.expiry} · ` : ''}
+                            {t('saved_card_ready')}
+                          </p>
+                        </div>
+                        <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                      </div>
+
+                      {wallet.saved_card.last_renewal_error && (
+                        <div className="flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 p-2.5 text-[11px] text-amber-200">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          <span>{wallet.saved_card.last_renewal_error}</span>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {wallet.saved_card.mode === 'subscription' && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleToggleAutoRenew()}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.05] px-3 py-2 text-[11px] font-medium text-[#F4F2EC] transition hover:bg-white/[0.1] disabled:opacity-50"
+                          >
+                            {busyAction === 'renew' ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <RefreshCw className="h-3.5 w-3.5 text-emerald-300" />
+                            )}
+                            <span>
+                              {t('auto_renew_label')}:{' '}
+                              {wallet.auto_renew_enabled ? 'ON' : 'OFF'}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() => void handleRemoveSavedCard()}
+                          className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-medium transition disabled:opacity-50 ${
+                            confirmRemove
+                              ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                              : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:border-rose-400/30 hover:text-rose-300'
+                          }`}
+                        >
+                          {busyAction === 'delete' ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {confirmRemove ? t('remove_saved_card_confirm') : t('remove_saved_card')}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+                      {t('no_saved_card_hint')}
+                    </p>
+                  )}
+
+                  {cardNotice && <p className="mt-2 text-[11px] text-emerald-300">{cardNotice}</p>}
+                  {cardErr && <p className="mt-2 text-[11px] text-rose-300">{cardErr}</p>}
                 </div>
 
                 {wallet.orders && wallet.orders.length > 0 && (

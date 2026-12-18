@@ -135,6 +135,16 @@ class BillingPackOption(BaseModel):
     recommended: bool = False
 
 
+class SavedCardInfo(BaseModel):
+    brand: str = "BOG Card"
+    mask: str = "••••"
+    expiry: str | None = None
+    mode: Literal["subscription", "card"] = "subscription"
+    saved_plan_id: str | None = None
+    auto_renew_enabled: bool = False
+    last_renewal_error: str | None = None
+
+
 class BillingCardPayload(BaseModel):
     card_type: Literal["billing"] = "billing"
     headline: str
@@ -145,6 +155,7 @@ class BillingCardPayload(BaseModel):
     tokens_limit: int
     tokens_remaining: int
     bog_mode: Literal["live", "sandbox"] = "sandbox"
+    saved_card: SavedCardInfo | None = None
     packs: list[BillingPackOption]
 
 
@@ -309,6 +320,8 @@ class TokenWallet(BaseModel):
     bog_mode: Literal["live", "sandbox"]
     subscription_status: Literal["none", "active", "expired"] = "none"
     subscription_expires_at: datetime | None = None
+    saved_card: SavedCardInfo | None = None
+    auto_renew_enabled: bool = False
     recent_usage: list[TokenUsageEntry] = Field(default_factory=list)
     orders: list[PaymentOrderSummary] = Field(default_factory=list)
 
@@ -317,14 +330,29 @@ class AgenticCheckoutRequest(BaseModel):
     plan_id: Literal["spark", "pro_monthly", "studio_monthly", "pro", "studio"]
     goal_id: str | None = None
     pending_intent: str | None = None
+    save_card: bool = True
+    use_saved_card: bool = False
     lang: LangCode = "en"
 
 
 class AgenticCheckoutResponse(BaseModel):
     order: PaymentOrderSummary
-    mode: Literal["bog_live", "bog_sandbox"]
+    mode: Literal["bog_live", "bog_sandbox", "bog_saved_instant"]
     redirect_url: str | None = None
+    save_card_armed: bool = False
+    wallet: TokenWallet | None = None
+    resumed_goal: GoalResponse | None = None
     agent_note: str
+
+
+class UpdateAutoRenewRequest(BaseModel):
+    enabled: bool
+    lang: LangCode = "en"
+
+
+class ManageCardResponse(BaseModel):
+    wallet: TokenWallet
+    agent_reply: str
 
 
 class BogSandboxCompleteRequest(BaseModel):

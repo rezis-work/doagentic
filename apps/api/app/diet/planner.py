@@ -139,15 +139,17 @@ async def _find_youtube_video(
     meal_name: str,
     youtube_query: str,
     sem: asyncio.Semaphore,
+    *,
+    default_suffix: str | None = "recipe",
 ) -> tuple[str, str]:
     """
     Search live video index (DDGS videos -> web_search) for a real direct YouTube
-    cooking tutorial watch link (`youtube.com/watch?v=...`).
-    NEVER fabricates a video ID — falls back to a clean YouTube recipe search URL if none found.
+    watch link (`youtube.com/watch?v=...`).
+    NEVER fabricates a video ID — falls back to a clean YouTube search URL if none found.
     """
     q_clean = (youtube_query or meal_name).strip()
-    if "recipe" not in q_clean.lower():
-        q_clean = f"{q_clean} recipe"
+    if default_suffix and default_suffix.lower() not in q_clean.lower():
+        q_clean = f"{q_clean} {default_suffix}"
     fallback_url = f"https://www.youtube.com/results?search_query={quote_plus(q_clean)}"
     fallback_title = f"YouTube: {q_clean}"
 

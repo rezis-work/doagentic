@@ -18,6 +18,8 @@ export type MissionStep = components['schemas']['MissionStep']
 export type FollowUpSuggestion = components['schemas']['FollowUpSuggestion']
 export type FinalArtifact = components['schemas']['FinalArtifact']
 export type TokenWallet = components['schemas']['TokenWallet']
+export type SavedCardInfo = components['schemas']['SavedCardInfo']
+export type ManageCardResponse = components['schemas']['ManageCardResponse']
 export type TokenUsageEntry = components['schemas']['TokenUsageEntry']
 export type PaymentOrderSummary = components['schemas']['PaymentOrderSummary']
 export type AgenticCheckoutResponse = components['schemas']['AgenticCheckoutResponse']
@@ -283,6 +285,7 @@ export const api = {
     plan_id: 'spark' | 'pro_monthly' | 'studio_monthly' | 'pro' | 'studio',
     goal_id?: string | null,
     pending_intent?: string | null,
+    opts?: { save_card?: boolean; use_saved_card?: boolean },
   ) =>
     request<AgenticCheckoutResponse>('/api/billing/checkout', {
       method: 'POST',
@@ -290,8 +293,21 @@ export const api = {
         plan_id,
         goal_id: goal_id || null,
         pending_intent: pending_intent || null,
+        save_card: opts?.save_card ?? true,
+        use_saved_card: opts?.use_saved_card ?? false,
         lang: getStoredLang(),
       }),
+    }),
+
+  toggleAutoRenew: (enabled: boolean) =>
+    request<ManageCardResponse>('/api/billing/subscription/auto-renew', {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled, lang: getStoredLang() }),
+    }),
+
+  deleteSavedCard: () =>
+    request<ManageCardResponse>('/api/billing/saved-card', {
+      method: 'DELETE',
     }),
 
   verifyBogOrder: (orderId: string) =>

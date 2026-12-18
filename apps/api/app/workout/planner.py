@@ -195,7 +195,7 @@ async def _find_exercise_youtube(name: str, query: str, sem: asyncio.Semaphore) 
     q = (query or name).strip()
     if not any(k in q.lower() for k in ("form", "tutorial", "how to", "exercise")):
         q = f"{q} proper form tutorial"
-    return await _find_youtube_video(name, q, sem)
+    return await _find_youtube_video(name, q, sem, default_suffix=None)
 
 
 async def generate_workout_plan(

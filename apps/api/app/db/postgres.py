@@ -34,6 +34,7 @@ from app.schemas.models import (
     PaymentOrderSummary,
     PublicLockWinner,
     QuickNote,
+    SavedCardInfo,
     TokenUsageEntry,
     TokenWallet,
     UserProfile,
@@ -111,6 +112,16 @@ class Database:
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tokens_used BIGINT NOT NULL DEFAULT 0;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_status TEXT NOT NULL DEFAULT 'none';")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_expires_at TIMESTAMPTZ;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bog_saved_parent_order_id TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bog_sub_parent_order_id TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bog_saved_card_brand TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bog_saved_card_mask TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bog_saved_card_expiry TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bog_saved_card_mode TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bog_saved_plan_id TEXT;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_renew_enabled BOOLEAN NOT NULL DEFAULT FALSE;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_renewal_attempt_at TIMESTAMPTZ;")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_renewal_error TEXT;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS voiceprint_json JSONB;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS handle TEXT;")
             await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS secret_prompt_enc TEXT;")
@@ -171,6 +182,10 @@ class Database:
             )
             await conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_orders_bog_id ON payment_orders (bog_order_id);"
+            )
+            await conn.execute("ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS save_card_mode TEXT;")
+            await conn.execute(
+                "ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS is_auto_renewal BOOLEAN NOT NULL DEFAULT FALSE;"
             )
             await conn.execute(
                 """
@@ -1171,7 +1186,10 @@ class Database:
         async with self.pool.connection() as conn:
             u_cur = await conn.execute(
                 """
-                SELECT plan_tier, tokens_limit, tokens_used, subscription_status, subscription_expires_at
+                SELECT plan_tier, tokens_limit, tokens_used, subscription_status, subscription_expires_at,
+                       bog_saved_parent_order_id, bog_sub_parent_order_id, bog_saved_card_brand,
+                       bog_saved_card_mask, bog_saved_card_expiry, bog_saved_card_mode,
+                       bog_saved_plan_id, auto_renew_enabled, last_renewal_error
                 FROM users WHERE id = %s;
                 """,
                 (user_id,),
@@ -1188,6 +1206,21 @@ class Database:
                 sub_status = sub_status_raw
             else:
                 sub_status = "none"
+
+            saved_card: SavedCardInfo | None = None
+            auto_renew_enabled = bool(urow.get("auto_renew_enabled")) if urow else False
+            if urow and (urow.get("bog_sub_parent_order_id") or urow.get("bog_saved_parent_order_id")):
+                mode_raw = str(urow.get("bog_saved_card_mode") or "")
+                mode_val = "subscription" if (mode_raw == "subscription" or urow.get("bog_sub_parent_order_id")) else "card"
+                saved_card = SavedCardInfo(
+                    brand=str(urow.get("bog_saved_card_brand") or "BOG Card"),
+                    mask=str(urow.get("bog_saved_card_mask") or "••••"),
+                    expiry=urow.get("bog_saved_card_expiry"),
+                    mode=mode_val,  # type: ignore[arg-type]
+                    saved_plan_id=urow.get("bog_saved_plan_id"),
+                    auto_renew_enabled=auto_renew_enabled,
+                    last_renewal_error=urow.get("last_renewal_error"),
+                )
 
             l_cur = await conn.execute(
                 """
@@ -1225,6 +1258,8 @@ class Database:
             bog_mode="live" if self.settings.bog_live_enabled else "sandbox",
             subscription_status=sub_status,  # type: ignore[arg-type]
             subscription_expires_at=sub_exp,
+            saved_card=saved_card,
+            auto_renew_enabled=auto_renew_enabled and (saved_card is not None),
             recent_usage=[TokenUsageEntry.model_validate(r) for r in lrows],
             orders=[
                 PaymentOrderSummary(
@@ -1242,6 +1277,141 @@ class Database:
                 for r in orows
             ],
         )
+
+    async def get_user_bog_billing_record(self, user_id: str) -> dict[str, Any] | None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT id, display_name, agent_name, plan_tier, subscription_status, subscription_expires_at,
+                       bog_saved_parent_order_id, bog_sub_parent_order_id, bog_saved_card_brand,
+                       bog_saved_card_mask, bog_saved_card_expiry, bog_saved_card_mode,
+                       bog_saved_plan_id, auto_renew_enabled, last_renewal_attempt_at, last_renewal_error
+                FROM users
+                WHERE id = %s;
+                """,
+                (user_id,),
+            )
+            return await cur.fetchone()
+
+    async def save_user_bog_card(
+        self,
+        user_id: str,
+        *,
+        parent_order_id: str,
+        mode: str,
+        plan_id: str | None = None,
+        card_brand: str = "BOG Card",
+        card_mask: str = "••••",
+        card_expiry: str | None = None,
+        enable_auto_renew: bool | None = None,
+    ) -> None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            if mode == "subscription":
+                auto_flag = True if enable_auto_renew is None else bool(enable_auto_renew)
+                await conn.execute(
+                    """
+                    UPDATE users
+                    SET bog_sub_parent_order_id = %s,
+                        bog_saved_card_brand = %s,
+                        bog_saved_card_mask = %s,
+                        bog_saved_card_expiry = COALESCE(%s, bog_saved_card_expiry),
+                        bog_saved_card_mode = 'subscription',
+                        bog_saved_plan_id = COALESCE(%s, bog_saved_plan_id),
+                        auto_renew_enabled = %s,
+                        last_renewal_error = NULL
+                    WHERE id = %s;
+                    """,
+                    (parent_order_id, card_brand, card_mask, card_expiry, plan_id, auto_flag, user_id),
+                )
+            else:
+                await conn.execute(
+                    """
+                    UPDATE users
+                    SET bog_saved_parent_order_id = %s,
+                        bog_saved_card_brand = %s,
+                        bog_saved_card_mask = %s,
+                        bog_saved_card_expiry = COALESCE(%s, bog_saved_card_expiry),
+                        bog_saved_card_mode = COALESCE(bog_saved_card_mode, 'card'),
+                        last_renewal_error = NULL
+                    WHERE id = %s;
+                    """,
+                    (parent_order_id, card_brand, card_mask, card_expiry, user_id),
+                )
+
+    async def set_user_auto_renew(self, user_id: str, enabled: bool) -> TokenWallet:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE users
+                SET auto_renew_enabled = %s,
+                    last_renewal_error = CASE WHEN %s THEN NULL ELSE last_renewal_error END
+                WHERE id = %s;
+                """,
+                (bool(enabled), bool(enabled), user_id),
+            )
+        return await self.get_token_wallet(user_id)
+
+    async def clear_user_bog_card(self, user_id: str) -> TokenWallet:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE users
+                SET bog_saved_parent_order_id = NULL,
+                    bog_sub_parent_order_id = NULL,
+                    bog_saved_card_brand = NULL,
+                    bog_saved_card_mask = NULL,
+                    bog_saved_card_expiry = NULL,
+                    bog_saved_card_mode = NULL,
+                    bog_saved_plan_id = NULL,
+                    auto_renew_enabled = FALSE,
+                    last_renewal_error = NULL
+                WHERE id = %s;
+                """,
+                (user_id,),
+            )
+        return await self.get_token_wallet(user_id)
+
+    async def list_due_auto_renewals(self) -> list[dict[str, Any]]:
+        """
+        Return users whose active monthly subscription expires within 2 hours (or just expired),
+        who have auto_renew_enabled = TRUE and a saved BOG subscription parent_order_id,
+        and who have not been attempted in the last 12 hours.
+        """
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT id, display_name, agent_name, plan_tier, bog_saved_plan_id,
+                       bog_sub_parent_order_id, bog_saved_card_brand, bog_saved_card_mask,
+                       subscription_expires_at
+                FROM users
+                WHERE auto_renew_enabled = TRUE
+                  AND bog_sub_parent_order_id IS NOT NULL
+                  AND subscription_status = 'active'
+                  AND subscription_expires_at IS NOT NULL
+                  AND subscription_expires_at <= NOW() + INTERVAL '2 hours'
+                  AND (last_renewal_attempt_at IS NULL OR last_renewal_attempt_at < NOW() - INTERVAL '12 hours')
+                LIMIT 25;
+                """
+            )
+            return list(await cur.fetchall())
+
+    async def mark_renewal_attempt(self, user_id: str, error: str | None = None) -> None:
+        assert self.pool is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE users
+                SET last_renewal_attempt_at = NOW(),
+                    last_renewal_error = %s
+                WHERE id = %s;
+                """,
+                (error, user_id),
+            )
 
     async def record_token_usage(
         self,
@@ -1284,6 +1454,8 @@ class Database:
         redirect_url: str | None = None,
         goal_id: str | None = None,
         pending_intent: str | None = None,
+        save_card_mode: str | None = None,
+        is_auto_renewal: bool = False,
     ) -> PaymentOrderSummary:
         assert self.pool is not None
         async with self.pool.connection() as conn:
@@ -1291,9 +1463,10 @@ class Database:
                 """
                 INSERT INTO payment_orders (
                     id, user_id, plan_id, tokens_amount, amount_gel, currency,
-                    provider, bog_order_id, redirect_url, goal_id, pending_intent, status
+                    provider, bog_order_id, redirect_url, goal_id, pending_intent,
+                    save_card_mode, is_auto_renewal, status
                 )
-                VALUES (%s, %s, %s, %s, %s, 'GEL', %s, %s, %s, %s, %s, 'pending')
+                VALUES (%s, %s, %s, %s, %s, 'GEL', %s, %s, %s, %s, %s, %s, %s, 'pending')
                 RETURNING id, plan_id, tokens_amount, amount_gel, currency, provider,
                           bog_order_id, status, created_at, paid_at;
                 """,
@@ -1308,6 +1481,8 @@ class Database:
                     redirect_url,
                     goal_id,
                     pending_intent,
+                    save_card_mode,
+                    bool(is_auto_renewal),
                 ),
             )
             r = await cur.fetchone()
